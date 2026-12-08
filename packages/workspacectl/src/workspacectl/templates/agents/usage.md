@@ -85,11 +85,12 @@ workspacectl create-collaboration \
   --project-branch <project-id>:<existing-branch>
 ```
 
-Each project maps to one branch. The mappings cannot be extended or archived;
-finish the collaboration with:
+Each project maps to one branch, and the mappings are fixed after creation.
+Keep durable collaboration artifacts in the task root outside child worktrees.
+Archive the collaboration from the workspace root.
 
 ```bash
-workspacectl cleanup --task-root worktrees/<date>-<slug>
+workspacectl archive-collaboration --task-root 'worktrees/<date>-<slug>'
 ```
 
 ## What to remember
@@ -97,7 +98,7 @@ workspacectl cleanup --task-root worktrees/<date>-<slug>
 - `status` shows the current state.
 - `doctor` checks for problems.
 - `update` refreshes the workspace view.
-- `archive-requirement` removes child worktrees and moves the complete task root into `doc/`.
+- `archive-requirement` and `archive-collaboration` remove child worktrees and move the remaining task root into `doc/`.
 - Requirement branch names are managed for you; collaboration branches are explicit.
 - Worktree hooks auto-detect Android, iOS, and default projects; use
   `--project-type` when detection needs an override.
@@ -110,4 +111,4 @@ workspacectl cleanup --task-root worktrees/<date>-<slug>
 - Work: inside the generated worktree
 - Finish and archive: `archive-requirement`
 - Join shared branches: `create-collaboration`
-- Finish shared-branch work: `cleanup`
+- Finish shared-branch work: `archive-collaboration`

@@ -99,9 +99,19 @@ match the requested slug, title, PRD URL, and project scope.
 mappings. It fetches each existing branch from `origin`, uses a same-named local
 tracking branch, and creates all requested worktrees as one operation. It never
 creates a generated requirement branch, pushes, rebases, resets, or resolves a
-diverged branch. Collaboration mappings are fixed after creation and are
-finished with `cleanup`; `extend-requirement` and `archive-requirement` only
-accept requirement task roots.
+diverged branch. Collaboration mappings are fixed after creation.
+
+Archive the collaboration from the workspace root.
+
+```bash
+workspacectl archive-collaboration --task-root 'worktrees/<date>-<slug>'
+```
+
+Put files you want to keep in the task root, outside its child worktrees.
+Archive removes the child worktrees and moves the remaining task root,
+including `.workspace/task.yaml`, to `doc/<date>-<slug>/`. Local and remote
+branches are preserved. Dirty worktrees require an explicit `--force`.
+`cleanup` is for deleting unarchived requirement tasks.
 
 Worktree creation and cleanup automatically detect Android, iOS, or default
 projects and run the corresponding local hooks. Use `--project-type` to

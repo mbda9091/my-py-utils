@@ -95,13 +95,13 @@ workspacectl create-requirement --title "Build configuration" --project web \
 - 不创建 requirement branch，不执行 reset、rebase、force-update 或 push。
 - 在同一个 `worktrees/<date>-<slug>/` 下为每个 mapping 创建 `<project-id>-<slug>/`，复用 exclusions、`AGENTS.local.md` 和 post-create hook。
 - 写入 `kind: collaboration` 的 task manifest。创建失败时删除本次 worktree、task root 和本次新建的本地 branch，不删除已有 branch 或任何远端 branch。
-- collaboration mapping 创建后保持不变，不支持 `extend-requirement` 或 `archive-requirement`。
+- collaboration mapping 创建后保持不变，使用 `archive-collaboration` 收尾。
 
 ### 5. worktree 内执行
 
 - 进入单个 worktree 后，由内部 agent 继续工作。
 - workspace 控制面只负责准备和收尾。
-- requirement 的持久化产物放在 task root 中，不放进代码 worktree。
+- 任务的持久化产物放在 task root 中，不放进代码 worktree。
 - worktree 只承载代码实现和临时执行环境。
 - collaboration worktree 直接在显式共享 branch 上协作；不要派生 requirement branch。
 
@@ -118,26 +118,25 @@ workspacectl create-requirement --title "Build configuration" --project web \
 - 同步更新 `.workspace/task.yaml`。
 - 只接受 requirement task；collaboration task 会在变更前被拒绝。
 
-### 7. `archive-requirement`
+### 7. `archive-requirement` 和 `archive-collaboration`
 
+- 根据任务类型选用对应的归档命令。
 - 先校验 task manifest、child worktree 注册状态、dirty 状态和 archive 目标。
-- 按 manifest 删除 requirement 下的 child Git worktree；dirty worktree 需要显式 `--force`。
+- 按 manifest 删除任务下的 child Git worktree。dirty worktree 需要显式 `--force`。
 - 将剩余的整个 task root 直接搬到 `doc/<task-root-name>/`。
-- 不识别文件内容，不区分文档类型，不做蒸馏或额外快照。
-- archive 完成后不需要再执行 cleanup 来删除这些 child worktree。
-- 只接受 requirement task；collaboration task 不进入 `doc/`。
+- 保留 manifest、持久化产物和本地及远端分支。
 
 ### 8. `cleanup`
 
-- 只处理尚未 archive 的 active task root；archive 后的 task root 已经被移动，不再重复 cleanup。
+- 只处理尚未归档的 requirement task。
 - 删除前执行对应的 pre-clean hook；Android 默认执行 `kkr clear`，default 项目在可用时清理 Watchman watch。
 - 删除 worktree、task root 和 `.workspace/task.yaml`。
 - 不负责删 branch。
-- collaboration 以 cleanup 作为唯一完成入口；它不支持 extend 或 archive。
+- 对协作任务执行 `cleanup` 时，会提示使用 `archive-collaboration`。
 
 ## 归档后仍可看的东西
 
-- `doc/<task-root-name>/` 下完整保留的 requirement 目录。
+- `doc/<task-root-name>/` 下保留的任务目录。
 - 目录内的原始文件、子目录和 task manifest。
 - requirement 产物中的 execution review appendix（如有）。
 

@@ -556,53 +556,109 @@ class WorkspaceControllerTests(unittest.TestCase):
             assert code == 1
             assert "unregistered_worktree" in {item["code"] for item in json.loads(out)["issues"]}
 
-    def test_cleanup_collaboration_protects_dirty_work_and_preserves_branch(self) -> None:
+    def test_archive_collaboration_preserves_artifacts_and_branches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = make_repo(root / "src-a")
+            peer = make_repo(root / "src-b")
+            branch = "feature/shared"
+            peer_branch = "feature/peer"
+            make_remote_branch(source, branch, keep_local=False)
+            make_remote_branch(peer, peer_branch, keep_local=False)
+            configure_workspace_projects(root, {"alpha": source, "beta": peer})
+            code, out, err = run_cli(
+                root,
+                "create-collaboration",
+                "--slug",
+                "archive-work",
+                "--project-branch",
+                f"alpha:{branch}",
+                "--project-branch",
+                f"beta:{peer_branch}",
+                "--task-date",
+                "2026-09-01",
+            )
+            assert code == 0, (out, err)
+            task_root = root / "worktrees" / "2026-09-01-archive-work"
+            alpha_worktree = task_root / "alpha-archive-work"
+            beta_worktree = task_root / "beta-archive-work"
+            manifest_before = (task_root / ".workspace" / "task.yaml").read_bytes()
+            (task_root / "notes").mkdir()
+            (task_root / "notes" / "handoff.bin").write_bytes(b"\x00handoff\xff")
+            (beta_worktree / "dirty.txt").write_text("keep me\n", encoding="utf-8")
+            archive_root = root / "doc" / task_root.name
+            archive_args = ("archive-collaboration", "--task-root", str(task_root))
+
+            code, out, err = run_cli(root, *archive_args)
+            assert code == 1
+            assert "dirty" in (err or out)
+            assert alpha_worktree.exists()
+            assert beta_worktree.exists()
+
+            archive_root.mkdir()
+            code, out, err = run_cli(root, *archive_args, "--force")
+            assert code == 1
+            assert "archive target already exists" in (err or out)
+            assert alpha_worktree.exists()
+            assert beta_worktree.exists()
+            archive_root.rmdir()
+
+            with patch(
+                "workspacectl.core.run_pre_cleanup_hook",
+                return_value=HookResult(project="default", messages=["cleanup hook"]),
+            ) as cleanup_hook:
+                code, out, err = run_cli(root, *archive_args, "--force", "--json")
+            assert code == 0, (out, err)
+            payload = json.loads(out)
+            assert payload["command"] == "archive-collaboration"
+            assert payload["archive_root"] == str(archive_root)
+            assert payload["removed"] == [str(alpha_worktree), str(beta_worktree)]
+            assert payload["hooks"][0]["messages"] == ["cleanup hook"]
+            assert cleanup_hook.call_count == EXPECTED_HOOK_COUNT
+            assert not task_root.exists()
+            assert {item.name for item in archive_root.iterdir()} == {".workspace", "notes"}
+            assert (archive_root / ".workspace" / "task.yaml").read_bytes() == manifest_before
+            assert (archive_root / "notes" / "handoff.bin").read_bytes() == b"\x00handoff\xff"
+            for repo, branch_name in ((source, branch), (peer, peer_branch)):
+                remote = repo.parent / f"{repo.name}-origin.git"
+                assert git_worktree_path_for_branch(repo, branch_name) is None
+                assert git_output("rev-parse", branch_name, cwd=repo) == git_output(
+                    "rev-parse", branch_name, cwd=remote
+                )
+
+    def test_archive_collaboration_can_retry_after_move_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = make_repo(root / "src-a")
             branch = "feature/shared"
-            make_remote_branch(source, branch, keep_local=False)
+            make_remote_branch(source, branch)
             configure_workspace_project(root, "alpha", source)
             code, out, err = run_cli(
                 root,
                 "create-collaboration",
                 "--slug",
-                "cleanup-work",
+                "archive-retry",
                 "--project-branch",
                 f"alpha:{branch}",
                 "--task-date",
                 "2026-09-01",
             )
             assert code == 0, (out, err)
-            task_root = root / "worktrees" / "2026-09-01-cleanup-work"
-            worktree = task_root / "alpha-cleanup-work"
-            (worktree / "dirty.txt").write_text("keep me\n", encoding="utf-8")
-
-            code, out, err = run_cli(root, "cleanup", "--task-root", str(task_root))
+            task_root = root / "worktrees" / "2026-09-01-archive-retry"
+            archive_root = root / "doc" / task_root.name
+            archive_args = ("archive-collaboration", "--task-root", str(task_root))
+            with patch("workspacectl.core.shutil.move", side_effect=OSError("move failed")):
+                code, out, err = run_cli(root, *archive_args)
             assert code == 1
-            assert "dirty" in (err or out)
-            assert worktree.exists()
-            assert git_output("branch", "--list", branch, cwd=source)
+            assert "move failed" in err
+            assert (task_root / ".workspace" / "task.yaml").exists()
+            assert git_worktree_path_for_branch(source, branch) is None
 
-            with patch(
-                "workspacectl.core.run_pre_cleanup_hook",
-                return_value=HookResult(project="default", messages=["cleanup hook"]),
-            ) as cleanup_hook:
-                code, out, err = run_cli(
-                    root,
-                    "cleanup",
-                    "--task-root",
-                    str(task_root),
-                    "--force",
-                    "--json",
-                )
+            code, out, err = run_cli(root, *archive_args)
             assert code == 0, (out, err)
-            payload = json.loads(out)
-            assert payload["kind"] == "collaboration"
-            assert payload["hooks"][0]["messages"] == ["cleanup hook"]
-            cleanup_hook.assert_called_once()
+            assert "archive root:" in out
+            assert (archive_root / ".workspace" / "task.yaml").exists()
             assert not task_root.exists()
-            assert git_output("branch", "--list", branch, cwd=source)
 
     def test_requirement_only_commands_reject_collaboration_without_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -645,6 +701,9 @@ class WorkspaceControllerTests(unittest.TestCase):
             )
             assert code == 1
             assert "does not support collaboration tasks" in (err or out)
+            code, out, err = run_cli(root, "cleanup", "--task-root", str(task_root), "--force")
+            assert code == 1
+            assert "Use archive-collaboration" in (err or out)
             assert worktree.exists()
             assert manifest_path.read_bytes() == manifest_before
             assert not (root / "doc" / task_root.name).exists()
@@ -680,6 +739,10 @@ class WorkspaceControllerTests(unittest.TestCase):
             task = json.loads(out)["active_tasks"][0]
             assert task["kind"] == "requirement"
             assert task["requirement"]["title"] == "Legacy Requirement"
+            code, out, err = run_cli(root, "archive-collaboration", "--task-root", str(task_root))
+            assert code == 1
+            assert "use archive-requirement" in (err or out)
+            assert (task_root / "alpha-legacy-requirement").exists()
             code, out, err = run_cli(
                 root,
                 "archive-requirement",

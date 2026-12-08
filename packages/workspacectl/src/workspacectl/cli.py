@@ -5,8 +5,10 @@ import json
 import sys
 from typing import Any
 
-from .core import BRANCH_TYPES, WorkspaceController, WorkspaceError
+from .core import BRANCH_TYPES, TASK_KINDS, WorkspaceController, WorkspaceError
 from .hooks import DYNAMIC_VALUES, PROJECT_TYPES, HookOptions
+
+ARCHIVE_COMMANDS = tuple(f"archive-{kind}" for kind in TASK_KINDS)
 
 
 def add_common_output_args(parser: argparse.ArgumentParser) -> None:
@@ -152,16 +154,18 @@ def build_parser() -> argparse.ArgumentParser:
     add_hook_args(extend_parser)
     add_common_output_args(extend_parser)
 
-    archive_parser = subparsers.add_parser(
-        "archive-requirement", help="Remove requirement worktrees and archive the task root."
-    )
-    add_task_root_arg(archive_parser)
-    archive_parser.add_argument("--force", action="store_true", help="Remove dirty worktrees.")
-    add_hook_args(archive_parser, cleanup=True)
-    add_common_output_args(archive_parser)
+    for kind in TASK_KINDS:
+        archive_parser = subparsers.add_parser(
+            f"archive-{kind}", help=f"Remove {kind} worktrees and archive the task root."
+        )
+        archive_parser.set_defaults(archive_kind=kind)
+        add_task_root_arg(archive_parser)
+        archive_parser.add_argument("--force", action="store_true", help="Remove dirty worktrees.")
+        add_hook_args(archive_parser, cleanup=True)
+        add_common_output_args(archive_parser)
 
     cleanup_parser = subparsers.add_parser(
-        "cleanup", help="Remove task-root worktrees and the task root directory."
+        "cleanup", help="Delete the task root and worktrees of an unarchived requirement."
     )
     add_task_root_arg(cleanup_parser)
     cleanup_parser.add_argument("--force", action="store_true", help="Remove dirty worktrees.")
@@ -227,7 +231,7 @@ def emit(  # noqa: C901, PLR0912, PLR0915
         for item in result["worktrees"]:
             print(f"  - {item['project_id']}: {item['path']}")
         emit_hook_events(result)
-    elif command == "archive-requirement":
+    elif command in ARCHIVE_COMMANDS:
         print(f"task root: {result['task_root']}")
         print(f"archive root: {result['archive_root']}")
         moved = result.get("moved")
@@ -376,14 +380,15 @@ def run_command(  # noqa: C901, PLR0911, PLR0912, PLR0915
         result["command"] = "extend-requirement"
         result["ok"] = True
         return result
-    if args.command == "archive-requirement":
+    if args.command in ARCHIVE_COMMANDS:
         task_root = controller.resolve_task_root(args.task_root)
-        result = controller.archive_requirement(
+        result = controller.archive_task(
             task_root=task_root,
+            expected_kind=args.archive_kind,
             force=args.force,
             hook_options=hook_options(args),
         )
-        result["command"] = "archive-requirement"
+        result["command"] = args.command
         result["ok"] = True
         return result
     if args.command == "cleanup":

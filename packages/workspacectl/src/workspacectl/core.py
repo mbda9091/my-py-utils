@@ -91,8 +91,7 @@ def require_requirement_task(manifest: dict[str, Any], operation: str) -> None:
     if task_kind(manifest) == TASK_KIND_REQUIREMENT:
         return
     raise_workspace_error(
-        f"{operation} does not support collaboration tasks; collaboration mappings are "
-        "immutable and collaboration tasks must be finished with cleanup"
+        f"{operation} does not support collaboration tasks. Use archive-collaboration."
     )
 
 
@@ -826,13 +825,11 @@ class WorkspaceController:
                 "Use CONTEXT.md and docs/execution-runbook.md as the control-plane reference.",
             ]
         )
-        if kind == TASK_KIND_REQUIREMENT:
+        lines.append("Keep durable artifacts in the task root outside child code worktrees.")
+        if kind == TASK_KIND_COLLABORATION:
             lines.append(
-                "Keep durable requirement artifacts in the task root outside child code worktrees."
-            )
-        else:
-            lines.append(
-                "This collaboration has fixed project-to-branch mappings; finish it with cleanup."
+                "This collaboration has fixed project-to-branch mappings. "
+                "Finish it with `workspacectl archive-collaboration`."
             )
         lines.append("")
         return "\n".join(lines)
@@ -1488,30 +1485,15 @@ class WorkspaceController:
                 self.ensure_agents_local_link(binding.repo_root, path)
                 run_post_create_hook(binding.repo_root, path, hook_options)
 
-    def archive_requirement(  # noqa: C901
+    def archive_worktree_operations(
         self,
-        *,
         task_root: Path,
-        force: bool = False,
-        hook_options: HookOptions | None = None,
-    ) -> dict[str, Any]:
-        hook_options = hook_options or HookOptions()
-        manifest = self.load_task_manifest(task_root)
-        require_requirement_task(manifest, "archive-requirement")
-        worktrees = self.collect_manifest_worktrees(manifest)
-        archive_root = self.docs_root / task_root.name
-        ensure_dir(self.docs_root)
-        if not task_root.is_dir():
-            raise_workspace_error(f"task root is not a directory: {task_root}")
-        if archive_root.exists():
-            raise_workspace_error(f"archive target already exists: {archive_root}")
-        if not path_is_within(archive_root, self.docs_root.resolve()):
-            raise_workspace_error(
-                f"archive target must live under {self.docs_root}: {archive_root}"
-            )
-
+        manifest: dict[str, Any],
+        *,
+        force: bool,
+    ) -> list[tuple[str, RepositoryBinding, Path]]:
         operations: list[tuple[str, RepositoryBinding, Path]] = []
-        for entry in worktrees:
+        for entry in self.collect_manifest_worktrees(manifest):
             project_id = entry.get("project_id")
             relative_path = entry.get("path")
             if not isinstance(project_id, str) or not isinstance(relative_path, str):
@@ -1520,16 +1502,51 @@ class WorkspaceController:
             if not path_is_within(worktree_path, task_root.resolve()) or worktree_path == task_root:
                 raise_workspace_error(f"worktree path must live under task root: {worktree_path}")
             binding = self.bind_repository(project_id)
-            if self.existing_worktree(binding.repo_root, worktree_path) is None:
+            registered = self.existing_worktree(binding.repo_root, worktree_path) is not None
+            exists = worktree_path.exists()
+            if not registered and not exists:
+                # An earlier attempt may have completed this removal before failing.
+                continue
+            if not registered:
                 raise_workspace_error(f"worktree is not registered for archive: {worktree_path}")
-            if not worktree_path.exists():
+            if not exists:
                 raise_workspace_error(f"worktree is missing: {worktree_path}")
             if not force and git_status_porcelain(worktree_path):
                 raise_workspace_error(
                     f"worktree is dirty; rerun with --force to remove it: {worktree_path}"
                 )
             operations.append((project_id, binding, worktree_path))
+        return operations
 
+    def archive_task(
+        self,
+        *,
+        task_root: Path,
+        expected_kind: str,
+        force: bool = False,
+        hook_options: HookOptions | None = None,
+    ) -> dict[str, Any]:
+        hook_options = hook_options or HookOptions()
+        manifest = self.load_task_manifest(task_root)
+        kind = task_kind(manifest)
+        if kind != expected_kind:
+            raise_workspace_error(
+                f"archive-{expected_kind} does not support {kind} tasks; use archive-{kind}"
+            )
+        if kind == TASK_KIND_COLLABORATION:
+            collaboration_identity(manifest)
+        archive_root = self.docs_root / task_root.name
+        ensure_dir(self.docs_root)
+        if not task_root.is_dir():
+            raise_workspace_error(f"task root is not a directory: {task_root}")
+        if archive_root.exists() or archive_root.is_symlink():
+            raise_workspace_error(f"archive target already exists: {archive_root}")
+        if not path_is_within(archive_root, self.docs_root.resolve()):
+            raise_workspace_error(
+                f"archive target must live under {self.docs_root}: {archive_root}"
+            )
+
+        operations = self.archive_worktree_operations(task_root, manifest, force=force)
         removed: list[str] = []
         hook_events: list[dict[str, Any]] = []
         for project_id, binding, worktree_path in operations:
@@ -1545,7 +1562,10 @@ class WorkspaceController:
             self.prune_worktrees(binding)
             removed.append(str(worktree_path))
 
-        shutil.move(str(task_root), str(archive_root))
+        try:
+            shutil.move(str(task_root), str(archive_root))
+        except OSError as exc:
+            raise_workspace_error(f"cannot move task root to {archive_root}: {exc}", cause=exc)
         return {
             "workspace_root": str(self.root),
             "task_root": str(task_root),
@@ -1564,9 +1584,7 @@ class WorkspaceController:
     ) -> dict[str, Any]:
         hook_options = hook_options or HookOptions()
         manifest = self.load_task_manifest(task_root)
-        kind = task_kind(manifest)
-        if kind == TASK_KIND_COLLABORATION:
-            collaboration_identity(manifest)
+        require_requirement_task(manifest, "cleanup")
         worktrees = self.collect_manifest_worktrees(manifest)
         operations: list[tuple[str, RepositoryBinding, Path]] = []
         for entry in worktrees:
@@ -1603,7 +1621,7 @@ class WorkspaceController:
         return {
             "workspace_root": str(self.root),
             "task_root": str(task_root),
-            "kind": kind,
+            "kind": TASK_KIND_REQUIREMENT,
             "removed": removed,
             "hooks": hook_events,
         }

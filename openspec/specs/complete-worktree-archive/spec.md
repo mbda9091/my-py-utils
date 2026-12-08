@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Archive a requirement's complete durable directory after its code worktrees are removed, without inspecting or transforming any artifact contents.
+Archive a task's complete durable directory after its code worktrees are removed, without inspecting or transforming any artifact contents.
 
 ## Requirements
 
-### Requirement: Archive the complete requirement directory
+### Requirement: Archive the complete task directory
 
-`archive-requirement` SHALL validate an active requirement directory under `worktrees/`, remove every child Git worktree recorded in its task manifest, and move the remaining requirement directory as one unit to `doc/<task-root-name>/`. Source code, child worktree checkout metadata, and child worktree directories SHALL not be included in the archive. Every file and directory that remains in the requirement directory SHALL be moved with it.
+`archive-requirement` and `archive-collaboration` SHALL validate an active task directory of the corresponding kind under `worktrees/`, remove every child Git worktree recorded in its task manifest, and move the remaining task directory as one unit to `doc/<task-root-name>/`. Source code, child worktree checkout metadata, and child worktree directories SHALL not be included in the archive. Every file and directory that remains in the task directory SHALL be moved with it. A retry SHALL skip child worktrees whose directories and Git registrations are already gone.
 
 #### Scenario: Archive a multi-project requirement
 
@@ -25,9 +25,9 @@ Archive a requirement's complete durable directory after its code worktrees are 
 - **WHEN** a requirement directory contains arbitrary files and directories but no specially named document
 - **THEN** archive still succeeds without requiring, recognizing, or categorizing any document
 
-### Requirement: Move the requirement directory without content processing
+### Requirement: Move the task directory without content processing
 
-The archive SHALL move the requirement directory directly and SHALL preserve all remaining relative paths, regular-file bytes, directories, and filesystem entry types. It MUST NOT inspect file contents, infer document roles, rename entries, flatten directories, create summaries, or distill artifacts.
+The archive SHALL move the task directory directly and SHALL preserve all remaining relative paths, regular-file bytes, directories, and filesystem entry types. It MUST NOT inspect file contents, infer document roles, rename entries, flatten directories, create summaries, or distill artifacts.
 
 #### Scenario: Preserve arbitrary nested artifacts
 
@@ -51,11 +51,11 @@ Archive SHALL validate that the destination is under the workspace `doc/` root a
 #### Scenario: Report a successful directory move
 
 - **WHEN** the destination is valid and all child worktrees are removed
-- **THEN** archive reports the moved requirement directory and removed worktree paths, and the original task-root path no longer exists
+- **THEN** archive reports the moved task directory and worktree paths removed by the command, and the original task-root path no longer exists
 
 ### Requirement: Keep archive and cleanup lifecycle consistent
 
-After archive succeeds, the moved requirement directory SHALL be the durable archive and a separate cleanup invocation SHALL NOT be required to remove the archived child worktrees. Cleanup MAY continue to handle active, not-yet-archived task roots, SHALL NOT delete archived directories, and SHALL retain existing branch-deletion behavior (no automatic branch deletion).
+After archive succeeds, the moved task directory SHALL be the durable archive and a separate cleanup invocation SHALL NOT be required to remove the archived child worktrees. Cleanup MAY continue to handle active, not-yet-archived requirement task roots and SHALL NOT delete archived directories or branches.
 
 #### Scenario: Archive is terminal for the active task root
 

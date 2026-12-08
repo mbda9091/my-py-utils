@@ -69,7 +69,7 @@ workspace root 的工作指引文件。当前这个 workspace repo 里它保持 
 将当前 workspace root 的 `AGENTS.md` 显式替换为 `templates/agents/usage.md` 或 `templates/agents/development.md` 的命令。
 
 **.workspace/task.yaml**:
-活跃 task root 内的最小机器可读记录。`kind` 区分 `requirement` 与 `collaboration`；旧 manifest 缺少 `kind` 时按 requirement 读取。文件只保留任务身份、project scope、worktree、分支、可选的 source PRD URL 和 prompt 版本这类恢复所需信息。
+记录任务身份、project scope、worktree 和分支的机器可读文件，随活跃或已归档的 task root 保留。`kind` 区分 `requirement` 与 `collaboration`，旧 manifest 缺少 `kind` 时按 requirement 读取。
 
 **durable deliverables**:
 task root 中不属于 child code worktree 的持久化产物；archive 时随整个 task root 一起迁移。
@@ -78,7 +78,10 @@ task root 中不属于 child code worktree 的持久化产物；archive 时随�
 implementation doc 里的可回验附录，记录最终 scope、关键决策、主要命令和收尾结果，不单独形成第三份长期文档。
 
 **doc/**:
-workspace 根目录下的归档目录，保存整体迁移后的 requirement 目录。
+workspace 根目录下的归档目录，保存已归档的 requirement 和 collaboration 任务目录。
+
+**archive**:
+保留已结束任务的 manifest 和持久化产物，并移除该任务的 child worktree。任务分支继续保留。
 
 **startup prompt**:
 launcher 注入给 worktree agent 的运行时提示词，只携带当前 worktree 的事实和约束，不含 workspace 级说明。
@@ -93,7 +96,7 @@ launcher 注入给 worktree agent 的运行时提示词，只携带当前 worktr
 命令的机器可读输出模式，和 human readable 输出并存。
 
 **cleanup**:
-处理 active task root，删除 child worktree 和 task root，但不删 branch。它是 collaboration 唯一的完成入口，也可处理尚未 archive 的 requirement；requirement archive 后不再重复 cleanup。
+删除尚未归档的 requirement task root 及其 child worktree 的操作，任务分支继续保留。
 
 **status**:
 只读查看 workspace 结构的命令。
