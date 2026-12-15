@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from agent_session.models import natural, obj
 
-from .common import Detail
+from .common import Detail, Usage
 
 if TYPE_CHECKING:
     from .common import Group, Stream
@@ -44,6 +44,13 @@ class _Version:
                 "dsh_message",
                 tokens,
                 "missing_usage" if tokens is None else None,
+                Usage(
+                    natural(obj(usage).get("inputTokens")),
+                    natural(obj(usage).get("cacheReadTokens")),
+                    natural(obj(usage).get("cacheWriteTokens")),
+                    natural(obj(usage).get("reasoningTokens")),
+                    natural(obj(usage).get("totalTokens")),
+                ),
             )
             signature = json.dumps((event.row.get("time"), usage), sort_keys=True)
             output = _Output(signature, detail)

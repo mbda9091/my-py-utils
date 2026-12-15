@@ -70,6 +70,16 @@ P50/P90/P95/P99 use `known_count` calls, including zeros. Inclusive buckets end
 at 500, 1000, 2000, 4000, 8000 and infinity. With no known calls, counts are
 zero and shares and statistics are null.
 
+For a daily or project breakdown run `agent-session usage --since 2026-11-01`.
+`projects` uses the exact normalized `cwd` (null for unknown); `dates` uses
+`local_date` and lists observed `utc_offsets`, including DST changes. Session
+counts use distinct source/session pairs with calls, so do not add daily counts.
+`call_count` includes unknown outputs. Each group's `metrics` reports known and
+unknown counts and `known_sum` (null if unavailable) for `input_tokens`,
+`cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens` and `total_tokens`.
+These are reported values, not additive components. Missing optional fields
+do not change output completeness. Redact working directories before sharing.
+
 `usage` exits 0 (`completed`) even for an empty match, 1 (`partial_failure`)
 for gaps including a missing requested platform, or 2 (`unavailable`) if no
 platform is accessible. Either Codex session directory suffices. Invalid options

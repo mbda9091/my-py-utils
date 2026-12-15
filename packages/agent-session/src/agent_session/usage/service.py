@@ -9,8 +9,9 @@ from agent_session.models import Issue
 from agent_session.scan.service import scan
 
 from . import codex, dsh
-from .common import Detail, Group, Stream
+from .common import Group, Stream
 from .distribution import distribution
+from .trends import Call, metrics, trends
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Totals:
-    calls: list[Detail] = field(default_factory=list[Detail])
+    calls: list[Call] = field(default_factory=list[Call])
     complete: bool = True
 
     def include(self, other: Totals) -> None:
@@ -30,12 +31,13 @@ class Totals:
         self.complete &= other.complete
 
     def as_json(self) -> Object:
-        known = [d.tokens for d in self.calls if d.tokens is not None]
+        known = [d.item.tokens for d in self.calls if d.item.tokens is not None]
         return {
             "known_count": len(known),
             "unknown_count": len(self.calls) - len(known),
             "known_output_tokens": sum(known),
             "output_distribution": distribution(known),
+            **metrics(self.calls),
             "complete": self.complete,
         }
 
@@ -49,24 +51,7 @@ def _diagnostics(issues: list[Issue]) -> list[Json]:
     ]
 
 
-def _details(rows: list[tuple[Source, str, Detail]]) -> list[Json]:
-    rows.sort(key=lambda r: (r[2].stamp, r[0], r[1], str(r[2].path), r[2].line))
-    return [
-        {
-            "source": source,
-            "session_id": session_id,
-            "path": str(item.path),
-            "line_number": item.line,
-            "timestamp": item.stamp.isoformat(),
-            "kind": item.kind,
-            "output_tokens": item.tokens,
-            "reason": item.reason,
-        }
-        for source, session_id, item in rows
-    ]
-
-
-def _collect(group: Group, source: Source) -> Totals:
+def _collect(group: Group, source: Source, session_id: str) -> Totals:
     if source == "codex":
         codex.collect(group)
     else:
@@ -78,7 +63,10 @@ def _collect(group: Group, source: Source) -> Totals:
     changed = {e.path for e in group.errors if e.code == "source_changed"}
     if changed:
         group.details = [d for d in group.details if d.path not in changed]
-    return Totals(group.details, not group.errors)
+    cwd = {f.session.header.path: f.session.cwd for f in group.files}
+    return Totals(
+        [Call.create(source, session_id, d, cwd[d.path]) for d in group.details], not group.errors
+    )
 
 
 def _groups(batch: Batch, query: Query) -> dict[tuple[Source, str], Group]:
@@ -107,26 +95,36 @@ def summarize(query: Query, batch: Batch) -> tuple[int, Object]:
         # Index diagnostics are exclusively Codex; root diagnostics are tagged by discovery.
         platforms[issue.source or "codex"].complete = False
 
-    rows: list[tuple[Source, str, Detail]] = []
+    incomplete: set[tuple[Source, str]] = set()
     sessions: list[Json] = []
     for (source, session_id), group in sorted(_groups(batch, query).items()):
-        subtotal = _collect(group, source)
+        subtotal = _collect(group, source, session_id)
         if not group.details and subtotal.complete:
             continue
         platforms[source].include(subtotal)
         sessions.append({"source": source, "session_id": session_id, **subtotal.as_json()})
-        rows.extend((source, session_id, detail) for detail in group.details)
+        if not subtotal.complete:
+            incomplete.add((source, session_id))
         errors.extend(Issue(e.code, e.path, e.message, e.line_number, source) for e in group.errors)
 
     total = Totals()
     for values in platforms.values():
         total.include(values)
+
+    def breakdown(calls: list[Call]) -> Object:
+        complete = all((c.source, c.session_id) not in incomplete for c in calls)
+        return Totals(calls, complete).as_json()
+
+    total.calls.sort(
+        key=lambda c: (c.item.stamp, c.source, c.session_id, str(c.item.path), c.item.line)
+    )
     code = int(bool(errors)) if found.available_sources else 2
     return code, {
         "schema_version": 1,
         "status": ("completed", "partial_failure", "unavailable")[code],
         "filters": {"source": query.source, **query.filters.as_json()},
-        "results": _details(rows),
+        "results": [c.as_json() for c in total.calls],
+        **trends(total.calls, breakdown),
         "sessions": sessions,
         "sources": [{"source": k, **v.as_json()} for k, v in platforms.items()],
         "summary": total.as_json(),

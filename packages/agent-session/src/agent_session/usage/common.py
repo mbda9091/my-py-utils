@@ -18,6 +18,15 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class Usage:
+    input_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass(frozen=True)
 class Detail:
     path: Path
     line: int
@@ -25,6 +34,7 @@ class Detail:
     kind: str
     tokens: int | None
     reason: str | None = None
+    usage: Usage = Usage()
 
 
 @dataclass

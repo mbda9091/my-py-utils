@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from agent_session.models import natural, obj, text
 
-from .common import Detail
+from .common import Detail, Usage
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -50,7 +50,9 @@ class _Sample:
         if self.stamp is not None:
             kind = "codex_record" if self.total is None else "codex_count"
             tokens = self.usage[0] if self.reason is None else None
-            group.add(Detail(self.path, self.line, self.stamp, kind, tokens, self.reason))
+            # The previous count is only a baseline, never a substitute for this call.
+            usage = Usage(*self.usage[1:]) if self.reason != "unreliable_count" else Usage()
+            group.add(Detail(self.path, self.line, self.stamp, kind, tokens, self.reason, usage))
 
 
 @dataclass(slots=True)
