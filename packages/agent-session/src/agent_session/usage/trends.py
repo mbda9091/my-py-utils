@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, fields
 from typing import TYPE_CHECKING
 
+from .activity import Link
 from .common import Usage
 
 if TYPE_CHECKING:
@@ -14,6 +15,9 @@ if TYPE_CHECKING:
     from .common import Detail
 
 
+NO_LINK = Link()
+
+
 @dataclass(frozen=True)
 class Call:
     source: Source
@@ -22,9 +26,12 @@ class Call:
     cwd: str | None
     local_date: str
     utc_offset: str
+    link: Link = NO_LINK
 
     @classmethod
-    def create(cls, source: Source, session_id: str, item: Detail, cwd: str | None) -> Call:
+    def create(
+        cls, source: Source, session_id: str, item: Detail, cwd: str | None, link: Link = NO_LINK
+    ) -> Call:
         local = item.stamp.astimezone()
         return cls(
             source,
@@ -33,6 +40,7 @@ class Call:
             cwd,
             local.date().isoformat(),
             local.isoformat(timespec="seconds")[19:],
+            link,
         )
 
     def as_json(self) -> Object:
@@ -48,6 +56,9 @@ class Call:
             "cwd": self.cwd,
             "local_date": self.local_date,
             "utc_offset": self.utc_offset,
+            "turn_id": self.link.turn,
+            "step": self.link.step,
+            "tool_call": self.link.tool,
             **asdict(self.item.usage),
         }
 

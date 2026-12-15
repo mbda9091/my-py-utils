@@ -9,8 +9,10 @@ from agent_session.models import Issue
 from agent_session.scan.service import scan
 
 from . import codex, dsh
+from .activity import Activity, Link, Tracker, origin
 from .common import Group, Stream
 from .distribution import distribution
+from .efficiency import efficiency
 from .trends import Call, metrics, trends
 
 if TYPE_CHECKING:
@@ -51,7 +53,10 @@ def _diagnostics(issues: list[Issue]) -> list[Json]:
     ]
 
 
-def _collect(group: Group, source: Source, session_id: str) -> Totals:
+def _collect(group: Group, activity: Activity) -> Totals:
+    source, session_id = activity.source, activity.session_id
+    for stream in group.files:
+        stream.tracker = Tracker(activity, stream.session.header, group.filters)
     if source == "codex":
         codex.collect(group)
     else:
@@ -65,7 +70,13 @@ def _collect(group: Group, source: Source, session_id: str) -> Totals:
         group.details = [d for d in group.details if d.path not in changed]
     cwd = {f.session.header.path: f.session.cwd for f in group.files}
     return Totals(
-        [Call.create(source, session_id, d, cwd[d.path]) for d in group.details], not group.errors
+        [
+            Call.create(
+                source, session_id, d, cwd[d.path], activity.links.get((d.path, d.line), Link())
+            )
+            for d in group.details
+        ],
+        not group.errors,
     )
 
 
@@ -97,8 +108,11 @@ def summarize(query: Query, batch: Batch) -> tuple[int, Object]:
 
     incomplete: set[tuple[Source, str]] = set()
     sessions: list[Json] = []
+    activities: list[Activity] = []
     for (source, session_id), group in sorted(_groups(batch, query).items()):
-        subtotal = _collect(group, source, session_id)
+        activity = Activity(source, session_id, origin(group.files[0].session.header))
+        subtotal = _collect(group, activity)
+        activities.append(activity)
         if not group.details and subtotal.complete:
             continue
         platforms[source].include(subtotal)
@@ -124,6 +138,7 @@ def summarize(query: Query, batch: Batch) -> tuple[int, Object]:
         "status": ("completed", "partial_failure", "unavailable")[code],
         "filters": {"source": query.source, **query.filters.as_json()},
         "results": [c.as_json() for c in total.calls],
+        "efficiency": efficiency(total.calls, activities),
         **trends(total.calls, breakdown),
         "sessions": sessions,
         "sources": [{"source": k, **v.as_json()} for k, v in platforms.items()],
@@ -135,4 +150,4 @@ def summarize(query: Query, batch: Batch) -> tuple[int, Object]:
 
 def report(query: Query) -> tuple[int, Object]:
     found = discover(codex_home=query.codex_home, dsh_root=query.dsh_root)
-    return summarize(query, scan(found, query.filters, strategy="usage_evidence"))
+    return summarize(query, scan(found, query.filters, strategy="requests"))

@@ -80,6 +80,15 @@ unknown counts and `known_sum` (null if unavailable) for `input_tokens`,
 These are reported values, not additive components. Missing optional fields
 do not change output completeness. Redact working directories before sharing.
 
+`agent-session usage --since 2026-11-19` also counts in-window human questions
+in `efficiency`, even without a reply. Scheduled and subagent inputs are
+separate. Calls use their own timestamps; `turn_id` and `step` are nullable.
+`turns` uses native boundaries, not text similarity. Incomplete, interrupted
+and cross-window turns stay out of `averages`; each metric has its own sample
+count. Unassigned calls remain in usage. `tool_call_count` counts model outputs
+with at least one explicit tool call, not individual tools. Without evidence
+`tool_call` is null. A small token count is not a measure of task quality.
+
 `usage` exits 0 (`completed`) even for an empty match, 1 (`partial_failure`)
 for gaps including a missing requested platform, or 2 (`unavailable`) if no
 platform is accessible. Either Codex session directory suffices. Invalid options
@@ -123,6 +132,7 @@ reads use `agent_session.scan.service.open_session(session)`: it bounds each
 pass to the file size observed during discovery and checks the file identity.
 `scan(found, filters)` in that module matches dialogue. Its internal
 `usage_evidence` strategy instead looks for usage events or assistant outputs.
+`usage` uses `requests`, which adds user inputs to those candidates.
 `batch.candidates()` retains uncertain matches and related versions of a
 session. This is not a CLI flag; normal scans still match dialogue only.
 

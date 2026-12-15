@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from .messages import Kind
 
-Strategy = Literal["dialogue", "usage_evidence"]
+Strategy = Literal["dialogue", "usage_evidence", "requests"]
 State = Literal["hit", "miss", "unfiltered", "indeterminate"]
 
 
@@ -75,9 +75,15 @@ def _probe(session: SessionFile, filters: Filters, strategy: Strategy) -> Decisi
                 if result.match:
                     result.kind = result.match.role
             else:
-                with closing(events(reader, usage=True)) as records:
+                with closing(
+                    events(reader, usage=True, requests=strategy == "requests")
+                ) as records:
                     for event in records:
-                        if event.stamp is not None and filters.contains(event.stamp):
+                        if (
+                            event.kind != "boundary"
+                            and event.stamp is not None
+                            and filters.contains(event.stamp)
+                        ):
                             result.match = location(event, reader)
                             result.kind = event.kind
                             break

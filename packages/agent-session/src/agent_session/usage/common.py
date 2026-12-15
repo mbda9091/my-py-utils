@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from agent_session.models import SessionFile
     from agent_session.scan.messages import Event
 
+    from .activity import Tracker
+
 
 @dataclass(frozen=True)
 class Usage:
@@ -40,6 +42,7 @@ class Detail:
 @dataclass
 class Stream:
     session: SessionFile
+    tracker: Tracker | None = None
     errors: list[Issue] = field(default_factory=list[Issue])
     complete: bool = False
 
@@ -47,8 +50,14 @@ class Stream:
     def events(self) -> Iterator[Event]:
         try:
             with open_session(self.session) as reader:
-                yield from events(reader, usage=True)
+                for event in events(reader, usage=True, requests=self.tracker is not None):
+                    if self.tracker:
+                        self.tracker.observe(event)
+                    if event.kind not in ("user", "boundary"):
+                        yield event
                 self.errors.extend(reader.errors)
+                if self.tracker and not any(e.code == "source_changed" for e in reader.errors):
+                    self.tracker.finish()
                 self.complete = reader.complete and not self.errors
         except ScanError as error:
             self.errors.append(error.issue)

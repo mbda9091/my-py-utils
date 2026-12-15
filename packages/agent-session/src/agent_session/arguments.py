@@ -39,7 +39,7 @@ def parse(argv: list[str] | None) -> Query:
         "usage",
         parents=[parser],
         help="Report per-call output tokens and length distributions",
-        description="Output distributions, usage metrics and trends by project and local date.",
+        description="Output distributions, project/date trends, requests and turn efficiency.",
     )
     args = root.parse_args(argv)
     try:

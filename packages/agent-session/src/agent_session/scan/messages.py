@@ -88,7 +88,7 @@ def _dsh_role(row: Object, reader: SessionReader, line: int) -> Literal["user", 
     return None
 
 
-Kind = Literal["user", "assistant", "codex_record", "codex_count"]
+Kind = Literal["user", "assistant", "codex_record", "codex_count", "boundary"]
 
 
 @dataclass(frozen=True)
@@ -114,22 +114,43 @@ def _codex_kind(row: Object, header: Header, *, usage: bool) -> Kind | None:
     return _codex_role(row, header)
 
 
-def events(reader: SessionReader, *, usage: bool) -> Generator[Event]:
+def _request_kind(row: Object, header: Header) -> Kind | None:
+    if header.source == "dsh":
+        if row.get("type") in ("turn/start", "turn/end"):
+            return "boundary"
+        if row.get("type") == "user/message" and row.get("surfaceOp") == "append":
+            data = obj(row.get("data"))
+            if data.get("role") == "user" and obj(data.get("source")).get("kind") in (
+                "user",
+                "schedule",
+            ):
+                return "user"
+    elif row.get("type") == "event_msg" and obj(row.get("payload")).get("type") in (
+        "task_started",
+        "task_complete",
+        "turn_aborted",
+    ):
+        return "boundary"
+    return None
+
+
+def events(reader: SessionReader, *, usage: bool, requests: bool = False) -> Generator[Event]:
     header = reader.header
     if header is None:
         msg = "Reader is not open"
         raise RuntimeError(msg)
     dsh = header.source == "dsh"
     for line, row in live_records(reader, header):
-        # User-role context injections cannot carry a DSH model output.
-        if usage and dsh and row.get("type") != "assistant/message":
-            continue
-        kind = _dsh_role(row, reader, line) if dsh else _codex_kind(row, header, usage=usage)
-        if kind is None or (usage and kind == "user"):
+        kind = _request_kind(row, header) if requests else None
+        if kind is None:
+            if usage and dsh and row.get("type") != "assistant/message":
+                continue
+            kind = _dsh_role(row, reader, line) if dsh else _codex_kind(row, header, usage=usage)
+        if kind is None or (usage and not requests and kind == "user"):
             continue
         value = row.get("time" if dsh else "timestamp")
         stamp = timestamp(value, milliseconds=dsh)
-        if stamp is None:
+        if stamp is None and not (requests and kind in ("user", "boundary")):
             code = "missing_message_time" if value is None else "invalid_message_time"
             reader.errors.append(Issue(code, reader.path, "Message has no valid event time", line))
         yield Event(kind, stamp, line, natural(row.get("seq" if dsh else "ordinal")), row)

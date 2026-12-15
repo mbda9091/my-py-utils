@@ -56,7 +56,9 @@ def test_candidate_and_full_history_agree(tmp_path: Path) -> None:
         ]
     )
     found = discover(codex_home=tmp_path)
-    batch = scan(found, query.filters, "usage_evidence")
+    batch = scan(found, query.filters, "requests")
+    original = scan(found, query.filters, "usage_evidence")
+    assert len(batch.candidates()) == len(original.candidates()) + 1
     reference = Batch([Decision(f) for f in found.files], {}, [], found)
     code, data = summarize(query, batch)
     assert (code, data) == summarize(query, reference)
