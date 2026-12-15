@@ -8,11 +8,12 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from agent_session import selection
 from agent_session.discovery import discover
+from agent_session.filters import Filters, compile_filters
 from agent_session.main import main
 from agent_session.models import Discovery, Issue
-from agent_session.selection import compile_filters, select_files
+from agent_session.scan import service
+from agent_session.scan.service import select_files
 
 from tests.test_agent_session import MILLISECONDS, codex_message, dsh_message, write_session
 
@@ -171,7 +172,7 @@ def test_no_time_or_excluded_directory_does_not_iterate(
     def unexpected(_reader: SessionReader) -> Iterator[Message]:
         pytest.fail("Metadata query iterated dialogue")
 
-    monkeypatch.setattr(selection, "iter_messages", unexpected)
+    monkeypatch.setattr(service, "iter_messages", unexpected)
     entries, stats, errors = select_files(found, compile_filters(["/projects/demo"]))
     assert len(entries) == 1
     assert stats["body_scanned_files"] == 0
@@ -373,7 +374,7 @@ def test_permission_failure_remains_partial_without_skips(
     def denied(_reader: SessionReader) -> Iterator[Message]:
         raise PermissionError
 
-    monkeypatch.setattr(selection, "iter_messages", denied)
+    monkeypatch.setattr(service, "iter_messages", denied)
     entries, stats, errors = select_files(found, compile_filters(since="2026-11-19T00:00:00Z"))
     assert not entries
     assert stats["indeterminate_time_files"] == 1
@@ -384,7 +385,7 @@ def test_interrupt_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     write_session(tmp_path)
 
     def interrupted(
-        _found: Discovery, _filters: selection.Filters
+        _found: Discovery, _filters: Filters
     ) -> tuple[list[Object], dict[str, int], list[Issue]]:
         raise KeyboardInterrupt
 

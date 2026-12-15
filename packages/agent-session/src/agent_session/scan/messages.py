@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from .models import Issue, Message, natural, obj, timestamp
+from agent_session.history import live_records
+from agent_session.models import Issue, Message, natural, obj, timestamp
 
 CONTEXT_SOURCES = {
     "plugin",
@@ -30,16 +32,14 @@ CONTEXT_SOURCES = {
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from datetime import datetime
 
-    from .models import Header, Object
-    from .reader import SessionReader
+    from agent_session.models import Header, Object
+    from agent_session.reader import SessionReader
 
 
 def _codex_role(row: Object, header: Header) -> Literal["user", "assistant"] | None:
     payload = obj(row.get("payload"))
-    metadata = obj(row.get("metadata"))
-    if metadata.get("retained_source") or row.get("replayed") is True:
-        return None
     if row.get("type") == "event_msg":
         kind = payload.get("type")
         roles: dict[str, Literal["user", "assistant"]] = {
@@ -88,82 +88,63 @@ def _dsh_role(row: Object, reader: SessionReader, line: int) -> Literal["user", 
     return None
 
 
-def _seed_cut(reader: SessionReader, header: Header) -> int | None:
-    legacy = natural(header.data.get("seedLength"))
-    if legacy is not None:
-        return legacy - 1
-    if header.data.get("isSeeded") is not True:
-        return -1
-    cut = None
-    for _, row in reader.records():
-        if row.get("type") == "session/end-seed" and obj(row.get("data")).get("inherited") is True:
-            cut = natural(row.get("seq"))
-    if not reader.complete:
-        return None
-    if cut is None:
-        reader.complete = False
-        reader.errors.append(
-            Issue("missing_seed_boundary", reader.path, "Seeded history has no inherited boundary")
-        )
-        return None
-    reader.rewind()
-    return cut
+Kind = Literal["user", "assistant", "codex_record", "codex_count"]
 
 
-def _supported_history(reader: SessionReader, header: Header) -> bool:
-    if header.source == "codex" and header.data.get("history_mode") not in (
-        None,
-        "legacy",
-        "paginated",
-    ):
-        reader.errors.append(
-            Issue("unsupported_history_mode", reader.path, "Unsupported Codex history mode")
-        )
-        return False
-    return True
+@dataclass(frozen=True)
+class Event:
+    """Short-lived raw record; never stored in candidate batches or report rows."""
+
+    kind: Kind
+    stamp: datetime | None
+    line: int
+    position: int | None
+    row: Object
 
 
-def _after_seed_cut(reader: SessionReader, seq: int | None, cut: int, line: int) -> bool:
-    if cut < 0:
-        return True
-    if seq is None:
-        reader.errors.append(
-            Issue("ambiguous_message_origin", reader.path, "Missing seeded event seq", line)
-        )
-        return False
-    return seq > cut
+def _codex_kind(row: Object, header: Header, *, usage: bool) -> Kind | None:
+    payload = obj(row.get("payload"))
+    if usage and row.get("type") == "token_usage_record":
+        thread = payload.get("thread_id")
+        return "codex_record" if thread is None or thread == header.session_id else None
+    if usage and row.get("type") == "event_msg" and payload.get("type") == "token_count":
+        if "info" in payload and payload["info"] is None and payload.get("rate_limits"):
+            return None
+        return "codex_count"
+    return _codex_role(row, header)
 
 
-def iter_messages(reader: SessionReader) -> Generator[Message, None, None]:
-    """Yield message locations and event times, never dialogue text or tool output."""
+def events(reader: SessionReader, *, usage: bool) -> Generator[Event]:
     header = reader.header
     if header is None:
         msg = "Reader is not open"
         raise RuntimeError(msg)
-    if not _supported_history(reader, header):
-        return
-    cut = _seed_cut(reader, header) if header.source == "dsh" else -1
-    if cut is None:
-        return
-    for line, row in reader.records():
-        if header.source == "dsh":
-            position = natural(row.get("seq"))
-            if not _after_seed_cut(reader, position, cut, line):
-                continue
-            role = _dsh_role(row, reader, line)
-            value = row.get("time")
-            stamp = timestamp(value, milliseconds=True)
-            source = "dsh_event_time"
-        else:
-            role = _codex_role(row, header)
-            position = natural(row.get("ordinal"))
-            value = row.get("timestamp")
-            stamp = timestamp(value)
-            source = "codex_event_timestamp"
-        if role is None:
+    dsh = header.source == "dsh"
+    for line, row in live_records(reader, header):
+        # User-role context injections cannot carry a DSH model output.
+        if usage and dsh and row.get("type") != "assistant/message":
             continue
+        kind = _dsh_role(row, reader, line) if dsh else _codex_kind(row, header, usage=usage)
+        if kind is None or (usage and kind == "user"):
+            continue
+        value = row.get("time" if dsh else "timestamp")
+        stamp = timestamp(value, milliseconds=dsh)
         if stamp is None:
             code = "missing_message_time" if value is None else "invalid_message_time"
             reader.errors.append(Issue(code, reader.path, "Message has no valid event time", line))
-            continue
-        yield Message(role, stamp, line, position, source)
+        yield Event(kind, stamp, line, natural(row.get("seq" if dsh else "ordinal")), row)
+
+
+def location(event: Event, reader: SessionReader) -> Message | None:
+    if event.stamp is None:
+        return None
+    source = "dsh_event_time" if reader.source == "dsh" else "codex_event_timestamp"
+    role = "user" if event.kind == "user" else "assistant"
+    return Message(role, event.stamp, event.line, event.position, source)
+
+
+def iter_messages(reader: SessionReader) -> Generator[Message]:
+    """Yield message locations and event times, never dialogue text or tool output."""
+    for event in events(reader, usage=False):
+        if match := location(event, reader):
+            yield match

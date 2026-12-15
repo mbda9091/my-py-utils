@@ -98,6 +98,30 @@ class Message:
     time_source: str
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """Identity and byte boundary of an append-only session at discovery."""
+
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+
+    @classmethod
+    def from_stat(cls, stat: os.stat_result) -> Snapshot:
+        return cls(stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+    def accepts(self, stat: os.stat_result) -> bool:
+        return (
+            stat.st_dev == self.device
+            and stat.st_ino == self.inode
+            and (
+                stat.st_size > self.size
+                or (stat.st_size == self.size and stat.st_mtime_ns == self.mtime_ns)
+            )
+        )
+
+
 @dataclass
 class SessionFile:
     header: Header
@@ -106,6 +130,7 @@ class SessionFile:
     title: str | None
     updated_at: datetime
     updated_at_source: str
+    snapshot: Snapshot | None = None
 
     def as_json(self) -> Object:
         return {
@@ -128,3 +153,4 @@ class Discovery:
     warnings: list[Issue] = field(default_factory=list[Issue])
     candidates: int = 0
     available_roots: int = 0
+    available_sources: set[Source] = field(default_factory=set[Source])

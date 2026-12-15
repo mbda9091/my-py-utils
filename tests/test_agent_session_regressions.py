@@ -10,8 +10,8 @@ import pytest
 from agent_session import discovery
 from agent_session.discovery import discover
 from agent_session.main import main
-from agent_session.messages import iter_messages
 from agent_session.reader import SessionReader
+from agent_session.scan.messages import iter_messages
 
 from tests.test_agent_session import INVALID_ARGUMENTS, dsh_message, write_session
 

@@ -56,12 +56,18 @@ directory. Copies are bounded to the observed sizes and removed after use. A
 source change during copying reports an index error and preserves file-header
 metadata. This adds temporary disk I/O proportional to the index and its journals.
 
-The Python API keeps discovery separate from message reading:
+The Python API keeps discovery separate from message reading. For repeatable
+reads use `agent_session.scan.service.open_session(session)`: it bounds each
+pass to the file size observed during discovery and checks the file identity.
+`scan(found, filters)` in that module matches dialogue. Its internal
+`usage_evidence` strategy instead looks for usage events or assistant outputs.
+`batch.candidates()` retains uncertain matches and related versions of a
+session. This is not a CLI flag; normal scans still match dialogue only.
 
 ```python
 from pathlib import Path
 from agent_session.discovery import discover
-from agent_session.messages import iter_messages
+from agent_session.scan.messages import iter_messages
 from agent_session.reader import SessionReader
 
 found = discover(codex_home=Path("~/.codex").expanduser())

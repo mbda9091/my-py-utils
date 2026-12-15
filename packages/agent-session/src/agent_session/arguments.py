@@ -5,13 +5,13 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .filters import compile_filters
 from .models import normalize
-from .selection import compile_filters
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .selection import Filters
+    from .filters import Filters
 
 
 @dataclass(frozen=True)

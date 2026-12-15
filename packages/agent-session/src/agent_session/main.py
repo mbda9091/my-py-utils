@@ -4,7 +4,7 @@ import json
 
 from .arguments import parse
 from .discovery import discover
-from .selection import select_files
+from .scan.service import select_files
 
 
 def main(argv: list[str] | None = None) -> int:

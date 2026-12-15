@@ -13,9 +13,9 @@ import zstandard
 from agent_session import reader as reader_module
 from agent_session.discovery import discover
 from agent_session.main import main
-from agent_session.messages import iter_messages
 from agent_session.models import Json, Object, ScanError, Source, timestamp
 from agent_session.reader import SessionReader
+from agent_session.scan.messages import iter_messages
 
 STAMP = "2026-11-19T08:00:00Z"
 MILLISECONDS = 1795075200000

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Never, Self, cast
 
 import zstandard
 
-from .models import Header, Issue, ScanError, decode, natural, obj, text
+from .models import Header, Issue, ScanError, Snapshot, decode, natural, obj, text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -31,7 +31,7 @@ SKIPPABLE_MAX = 0x184D2A5F
 RESERVED_BLOCK = 3
 
 
-class _Snapshot(io.RawIOBase):
+class _BoundedStream(io.RawIOBase):
     def __init__(self, raw: BinaryIO, size: int) -> None:
         self.raw = raw
         self.remaining = size
@@ -121,7 +121,7 @@ def _check_frames(raw: BinaryIO, size: int) -> None:
 class SessionReader:
     """Read a header immediately; inspect messages only when records() is advanced."""
 
-    def __init__(self, path: Path, source: Source) -> None:
+    def __init__(self, path: Path, source: Source, *, snapshot: Snapshot | None = None) -> None:
         self.path = path
         self.source: Source = source
         self.errors: list[Issue] = []
@@ -130,14 +130,18 @@ class SessionReader:
         self._stack = ExitStack()
         self._raw: BinaryIO | None = None
         self._stream: io.BufferedIOBase | None = None
-        self._initial: os.stat_result | None = None
+        self.snapshot = snapshot
         self._iterated = False
         self.header: Header | None = None
 
     def __enter__(self) -> Self:
         try:
             self._raw = self._stack.enter_context(self.path.open("rb"))
-            self._initial = os.fstat(self._raw.fileno())
+            current = os.fstat(self._raw.fileno())
+            if self.snapshot is None:
+                self.snapshot = Snapshot.from_stat(current)
+            elif not self.snapshot.accepts(current):
+                self._fail("source_changed", "Source changed since discovery")
             self._open_stream()
             row = self._line(HEADER_LIMIT)
             if row is None:
@@ -163,13 +167,13 @@ class SessionReader:
         self._stack.close()
 
     def _fail(self, code: str, message: str) -> Never:
-        raise ScanError(Issue(code, self.path, message, self.line_number))
+        raise ScanError(Issue(code, self.path, message, self.line_number or None))
 
     def _open_stream(self) -> None:
-        if self._raw is None or self._initial is None:
+        if self._raw is None or self.snapshot is None:
             msg = "Reader is not open"
             raise RuntimeError(msg)
-        bounded = _Snapshot(self._raw, self._initial.st_size)
+        bounded = _BoundedStream(self._raw, self.snapshot.size)
         if not self.path.name.endswith(".zstd"):
             self._stream = self._stack.enter_context(io.BufferedReader(bounded, BUFFER_SIZE))
             return
@@ -257,7 +261,7 @@ class SessionReader:
 
     def rewind(self) -> None:
         """Reuse the same bounded source after a seeded-history boundary prepass."""
-        if not self.complete or self._raw is None or self._initial is None:
+        if not self.complete or self._raw is None or self.snapshot is None:
             msg = "Only a fully checked source can be rewound"
             raise RuntimeError(msg)
         if self._stream is not None:
@@ -270,18 +274,11 @@ class SessionReader:
         self._line(HEADER_LIMIT)
 
     def _finish(self) -> None:
-        if self._raw is None or self._initial is None:
+        if self._raw is None or self.snapshot is None:
             msg = "Reader is not open"
             raise RuntimeError(msg)
-        if self.path.name.endswith(".zstd"):
-            _check_frames(self._raw, self._initial.st_size)
-        current = self.path.stat()
-        initial = self._initial
-        if (
-            current.st_ino != initial.st_ino
-            or current.st_dev != initial.st_dev
-            or current.st_size < initial.st_size
-            or (current.st_size == initial.st_size and current.st_mtime_ns != initial.st_mtime_ns)
-        ):
+        if not self.snapshot.accepts(self.path.stat()):
             self.errors.append(Issue("source_changed", self.path, "Source changed during scanning"))
+        elif self.path.name.endswith(".zstd"):
+            _check_frames(self._raw, self.snapshot.size)
         self.complete = not self.errors

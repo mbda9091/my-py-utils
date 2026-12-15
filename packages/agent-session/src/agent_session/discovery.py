@@ -58,6 +58,7 @@ def _candidates(root: Path, source: Source, result: Discovery) -> Iterator[Path]
         )
 
     for directory, folders, names in os.walk(root, onerror=onerror, followlinks=False):
+        result.available_sources.add(source)
         folders.sort()
         for name in sorted(names):
             if (source == "codex" and not name.endswith(".jsonl")) or (
@@ -86,7 +87,8 @@ def _candidates(root: Path, source: Source, result: Discovery) -> Iterator[Path]
 def _file(path: Path, source: Source) -> SessionFile:
     with SessionReader(path, source) as reader:
         header = reader.header
-        if header is None:
+        snapshot = reader.snapshot
+        if header is None or snapshot is None:
             msg = "Open reader has no header"
             raise RuntimeError(msg)
         cwd = absolute(header.data.get("cwd"))
@@ -95,8 +97,9 @@ def _file(path: Path, source: Source) -> SessionFile:
             cwd,
             "file_header" if cwd else None,
             text(header.data.get("title")),
-            datetime.fromtimestamp(path.stat().st_mtime, UTC),
+            datetime.fromtimestamp(snapshot.mtime_ns / 1_000_000_000, UTC),
             "file_mtime",
+            snapshot,
         )
 
 
