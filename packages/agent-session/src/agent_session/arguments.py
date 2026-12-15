@@ -36,7 +36,10 @@ def parse(argv: list[str] | None) -> Query:
     parser.add_argument("--until", help="Inclusive date, or exclusive timezone-aware ISO 8601 time")
     actions.add_parser("scan", parents=[parser], help="Find session files by message time")
     actions.add_parser(
-        "usage", parents=[parser], help="Report per-call output tokens by usage event time"
+        "usage",
+        parents=[parser],
+        help="Report per-call output tokens and length distributions",
+        description="Output tokens by event time and distributions by session and source.",
     )
     args = root.parse_args(argv)
     try:

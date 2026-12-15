@@ -64,6 +64,12 @@ If `complete` is false, the sum is only a known subtotal. Check `errors` even
 when `unknown_count` is zero: an unreadable file, ambiguous duplicate or missing
 coverage need not identify a specific call. `warnings` do not invalidate totals.
 
+For example, `agent-session usage --source codex` includes `output_distribution`
+in each session, source and overall summary. Min, max, mean and nearest-rank
+P50/P90/P95/P99 use `known_count` calls, including zeros. Inclusive buckets end
+at 500, 1000, 2000, 4000, 8000 and infinity. With no known calls, counts are
+zero and shares and statistics are null.
+
 `usage` exits 0 (`completed`) even for an empty match, 1 (`partial_failure`)
 for gaps including a missing requested platform, or 2 (`unavailable`) if no
 platform is accessible. Either Codex session directory suffices. Invalid options

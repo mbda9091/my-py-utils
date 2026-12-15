@@ -88,7 +88,7 @@ def test_usage_crosses_midnight(
     result = json.loads(captured.out)
     assert result["status"] == "completed"
     assert [item["output_tokens"] for item in result["results"]] == amounts
-    assert result["summary"] == _totals(len(amounts), total)
+    assert _totals(len(amounts), total).items() <= result["summary"].items()
     assert not result["errors"]
 
 
@@ -114,7 +114,7 @@ def test_usage_mixed_sources_and_privacy(
     assert result["schema_version"] == 1
     assert result["filters"]["source"] == "all"
     assert result["filters"]["since"] is result["filters"]["until"] is None
-    assert result["summary"] == _totals(2, 160)
+    assert _totals(2, 160).items() <= result["summary"].items()
     assert [(r["source"], r["kind"], r["path"], r["line_number"]) for r in result["results"]] == [
         ("codex", "codex_record", str(codex), 4),
         ("dsh", "dsh_message", str(dsh), 2),
@@ -128,7 +128,8 @@ def test_usage_mixed_sources_and_privacy(
         if key == "sessions":
             for group in expected:
                 group["session_id"] = "session-one"
-        assert sorted(result[key], key=lambda group: group["source"]) == expected
+        for actual, required in zip(result[key], expected, strict=True):
+            assert required.items() <= actual.items()
 
 
 def test_usage_partial_preserves_known_totals(
@@ -139,7 +140,7 @@ def test_usage_partial_preserves_known_totals(
     assert main(["usage", "--codex-home", str(tmp_path), "--dsh-root", str(tmp_path)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "partial_failure"
-    assert result["summary"] == _totals(1, 80, 1, complete=False)
+    assert _totals(1, 80, 1, complete=False).items() <= result["summary"].items()
     assert result["results"][1]["output_tokens"] is None
     assert result["results"][1]["reason"] == "missing_usage"
     assert "missing_usage" in {error["code"] for error in result["errors"]}
@@ -163,7 +164,7 @@ def test_usage_reports_broken_tail_after_match(
     captured = capsys.readouterr()
     assert "private-broken-frame" not in captured.out + captured.err
     result = json.loads(captured.out)
-    assert result["summary"] == _totals(1, 80, complete=False)
+    assert _totals(1, 80, complete=False).items() <= result["summary"].items()
     assert result["errors"]
 
 
@@ -175,7 +176,7 @@ def test_usage_missing_roots_vs_empty(
     assert main(["usage"]) == INVALID_ARGUMENTS
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "unavailable"
-    assert result["summary"] == _totals(0, 0, complete=False)
+    assert _totals(0, 0, complete=False).items() <= result["summary"].items()
     assert {e["source"] for e in result["errors"] if e["code"] == "source_unavailable"} == {
         "codex",
         "dsh",
@@ -183,12 +184,13 @@ def test_usage_missing_roots_vs_empty(
     write_session(tmp_path, rows=[_record("r", STAMP, 80)])
     assert main(["usage"]) == 1
     partial = json.loads(capsys.readouterr().out)
-    assert partial["summary"] == _totals(1, 80, complete=False)
+    assert _totals(1, 80, complete=False).items() <= partial["summary"].items()
     assert main(["usage", "--source", "codex", "--until", MIDNIGHT]) == 0
     empty = json.loads(capsys.readouterr().out)
     assert empty["results"] == empty["sessions"] == []
-    assert empty["summary"] == _totals(0, 0)
-    assert empty["sources"] == [{"source": "codex", **_totals(0, 0)}]
+    assert _totals(0, 0).items() <= empty["summary"].items()
+    (only,) = empty["sources"]
+    assert {"source": "codex", **_totals(0, 0)}.items() <= only.items()
 
 
 def test_usage_and_scan_share_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -239,7 +241,7 @@ def test_usage_intersects_directories_with_time(
         STAMP,
     ]
     assert main(args) == 0
-    assert json.loads(capsys.readouterr().out)["summary"] == _totals(1, 120)
+    assert _totals(1, 120).items() <= json.loads(capsys.readouterr().out)["summary"].items()
     assert main([*args, "--exact-directory"]) == 0
     assert json.loads(capsys.readouterr().out)["results"] == []
 
@@ -272,3 +274,28 @@ def test_usage_interruption(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("agent_session.main.report", interrupt)
     assert main(["usage"]) == INTERRUPTED
+
+
+def test_distribution_uses_calls_not_session_means(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_session(tmp_path, rows=[_record("one", STAMP, 80), _record("two", STAMP, 120)])
+    last = dsh_message(source="model", role="assistant")
+    obj(last["data"])["usage"] = {"outputTokens": 300}
+    write_session(tmp_path, "dsh", rows=[last, dsh_message(1, source="model", role="assistant")])
+    assert main(["usage", "--codex-home", str(tmp_path), "--dsh-root", str(tmp_path)]) == 1
+    data = json.loads(capsys.readouterr().out)
+    dist = data["summary"]["output_distribution"]
+    assert dist["mean"] == pytest.approx(500 / 3)
+    assert [dist[k] for k in ("min", "max", "p50", "p90", "p95", "p99")] == [
+        80,
+        300,
+        120,
+        300,
+        300,
+        300,
+    ]
+    for group in [data["summary"], *data["sources"], *data["sessions"]]:
+        buckets = group["output_distribution"]["buckets"]
+        assert sum(b["count"] for b in buckets) == group["known_count"]
+        assert sum(b["share"] for b in buckets) == 1

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from agent_session.discovery import discover
@@ -9,7 +9,8 @@ from agent_session.models import Issue
 from agent_session.scan.service import scan
 
 from . import codex, dsh
-from .common import Group, Stream
+from .common import Detail, Group, Stream
+from .distribution import distribution
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,27 +19,23 @@ if TYPE_CHECKING:
     from agent_session.models import Json, Object, Source
     from agent_session.scan.service import Batch
 
-    from .common import Detail
-
 
 @dataclass
 class Totals:
-    known: int = 0
-    unknown: int = 0
-    tokens: int = 0
+    calls: list[Detail] = field(default_factory=list[Detail])
     complete: bool = True
 
     def include(self, other: Totals) -> None:
-        self.known += other.known
-        self.unknown += other.unknown
-        self.tokens += other.tokens
+        self.calls.extend(other.calls)
         self.complete &= other.complete
 
     def as_json(self) -> Object:
+        known = [d.tokens for d in self.calls if d.tokens is not None]
         return {
-            "known_count": self.known,
-            "unknown_count": self.unknown,
-            "known_output_tokens": self.tokens,
+            "known_count": len(known),
+            "unknown_count": len(self.calls) - len(known),
+            "known_output_tokens": sum(known),
+            "output_distribution": distribution(known),
             "complete": self.complete,
         }
 
@@ -81,8 +78,7 @@ def _collect(group: Group, source: Source) -> Totals:
     changed = {e.path for e in group.errors if e.code == "source_changed"}
     if changed:
         group.details = [d for d in group.details if d.path not in changed]
-    known = [d.tokens for d in group.details if d.tokens is not None]
-    return Totals(len(known), len(group.details) - len(known), sum(known), not group.errors)
+    return Totals(group.details, not group.errors)
 
 
 def _groups(batch: Batch, query: Query) -> dict[tuple[Source, str], Group]:
