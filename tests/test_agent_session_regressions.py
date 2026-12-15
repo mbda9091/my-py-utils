@@ -7,13 +7,13 @@ from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
-from session_scan import discovery
-from session_scan.discovery import discover
-from session_scan.main import main
-from session_scan.messages import iter_messages
-from session_scan.reader import SessionReader
+from agent_session import discovery
+from agent_session.discovery import discover
+from agent_session.main import main
+from agent_session.messages import iter_messages
+from agent_session.reader import SessionReader
 
-from tests.test_session_scan import INVALID_ARGUMENTS, dsh_message, write_session
+from tests.test_agent_session import INVALID_ARGUMENTS, dsh_message, write_session
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,7 +26,17 @@ def test_compressed_hit_survives_bad_following_frame(
     with path.open("ab") as output:
         output.write(b"invalid following frame")
     assert (
-        main(["--source", "dsh", "--dsh-root", str(tmp_path), "--since", "2026-11-19T00:00:00Z"])
+        main(
+            [
+                "scan",
+                "--source",
+                "dsh",
+                "--dsh-root",
+                str(tmp_path),
+                "--since",
+                "2026-11-19T00:00:00Z",
+            ]
+        )
         == 0
     )
     result = json.loads(capsys.readouterr().out)
@@ -94,7 +104,7 @@ def test_missing_default_root_is_only_a_warning(
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "missing"))
     dsh = tmp_path / "dsh"
     expected = write_session(dsh, "dsh", compressed=True)
-    assert main(["--dsh-root", str(dsh)]) == 0
+    assert main(["scan", "--dsh-root", str(dsh)]) == 0
     result = json.loads(capsys.readouterr().out)
     assert [row["path"] for row in result["results"]] == [str(expected)]
     assert not result["errors"]
@@ -114,7 +124,7 @@ def test_inaccessible_default_root_preserves_other_source_json(
     mode = blocked.stat().st_mode
     blocked.chmod(0)
     try:
-        code = main(["--dsh-root", str(dsh)])
+        code = main(["scan", "--dsh-root", str(dsh)])
     finally:
         blocked.chmod(mode)
     assert code == 1
@@ -135,7 +145,7 @@ def test_inaccessible_explicit_root_is_argument_error(
     blocked.chmod(0)
     try:
         with pytest.raises(SystemExit) as caught:
-            main([option, str(root)])
+            main(["scan", option, str(root)])
     finally:
         blocked.chmod(mode)
     assert caught.value.code == INVALID_ARGUMENTS

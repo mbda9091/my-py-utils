@@ -8,20 +8,20 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from session_scan import selection
-from session_scan.discovery import discover
-from session_scan.main import main
-from session_scan.models import Discovery, Issue
-from session_scan.selection import compile_filters, select_files
+from agent_session import selection
+from agent_session.discovery import discover
+from agent_session.main import main
+from agent_session.models import Discovery, Issue
+from agent_session.selection import compile_filters, select_files
 
-from tests.test_session_scan import MILLISECONDS, codex_message, dsh_message, write_session
+from tests.test_agent_session import MILLISECONDS, codex_message, dsh_message, write_session
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from session_scan.models import Message, Object, Source
-    from session_scan.reader import SessionReader
+    from agent_session.models import Message, Object, Source
+    from agent_session.reader import SessionReader
 
 INVALID_ARGUMENTS = 2
 FIRST_MATCH_LINE = 3
@@ -132,9 +132,9 @@ def test_invalid_filters_do_not_access_sources(
     def unexpected(**_kwargs: object) -> Discovery:
         pytest.fail("Invalid filters accessed discovery")
 
-    monkeypatch.setattr("session_scan.main.discover", unexpected)
+    monkeypatch.setattr("agent_session.main.discover", unexpected)
     with pytest.raises(SystemExit) as caught:
-        main(arguments)
+        main(["scan", *arguments])
     assert caught.value.code == INVALID_ARGUMENTS
 
 
@@ -142,7 +142,7 @@ def test_invalid_filters_do_not_access_sources(
 def test_unexpandable_paths_are_argument_errors(
     option: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = "~session-scan-user-that-does-not-exist-20261121/project"
+    path = "~agent-session-user-that-does-not-exist-20261121/project"
     arguments = [option, path]
     if option == "CODEX_HOME":
         monkeypatch.setenv("CODEX_HOME", path)
@@ -151,9 +151,9 @@ def test_unexpandable_paths_are_argument_errors(
     def unexpected(**_kwargs: object) -> Discovery:
         pytest.fail("Invalid path accessed discovery")
 
-    monkeypatch.setattr("session_scan.main.discover", unexpected)
+    monkeypatch.setattr("agent_session.main.discover", unexpected)
     with pytest.raises(SystemExit) as caught:
-        main(arguments)
+        main(["scan", *arguments])
     assert caught.value.code == INVALID_ARGUMENTS
     captured = capsys.readouterr()
     assert not captured.out
@@ -295,6 +295,7 @@ def test_json_cli_combined_filters_and_positions(
     assert (
         main(
             [
+                "scan",
                 "--source",
                 "dsh",
                 "--dsh-root",
@@ -328,7 +329,15 @@ def test_errors_preserve_other_results_and_exit_code(
         original.rename(sessions / f"{name}.jsonl")
     assert (
         main(
-            ["--source", "codex", "--codex-home", str(tmp_path), "--since", "2026-11-19T00:00:00Z"]
+            [
+                "scan",
+                "--source",
+                "codex",
+                "--codex-home",
+                str(tmp_path),
+                "--since",
+                "2026-11-19T00:00:00Z",
+            ]
         )
         == 1
     )
@@ -379,8 +388,8 @@ def test_interrupt_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     ) -> tuple[list[Object], dict[str, int], list[Issue]]:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("session_scan.main.select_files", interrupted)
-    assert main(["--source", "codex", "--codex-home", str(tmp_path)]) == INTERRUPTED
+    monkeypatch.setattr("agent_session.main.select_files", interrupted)
+    assert main(["scan", "--source", "codex", "--codex-home", str(tmp_path)]) == INTERRUPTED
 
 
 def test_seeded_missing_boundary_is_indeterminate(tmp_path: Path) -> None:
@@ -444,7 +453,7 @@ def test_special_paths_and_titles_remain_json_values(
     original = write_session(tmp_path, header_values={"title": "Title\nnext line"})
     path = original.with_name("odd\nname.jsonl")
     original.rename(path)
-    assert main(["--source", "codex", "--codex-home", str(tmp_path)]) == 0
+    assert main(["scan", "--source", "codex", "--codex-home", str(tmp_path)]) == 0
     raw = capsys.readouterr().out
     assert raw.count("\n") == 1
     result = json.loads(raw)
@@ -457,12 +466,15 @@ def test_empty_result_and_invalid_explicit_root_are_distinct(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write_session(tmp_path)
-    assert main(["--source", "codex", "--codex-home", str(tmp_path), "--directory", "/absent"]) == 0
+    assert (
+        main(["scan", "--source", "codex", "--codex-home", str(tmp_path), "--directory", "/absent"])
+        == 0
+    )
     result = json.loads(capsys.readouterr().out)
     assert result["results"] == []
     assert result["summary"]["directory_excluded_files"] == 1
     with pytest.raises(SystemExit) as caught:
-        main(["--source", "codex", "--codex-home", str(tmp_path / "missing")])
+        main(["scan", "--source", "codex", "--codex-home", str(tmp_path / "missing")])
     assert caught.value.code == INVALID_ARGUMENTS
 
 

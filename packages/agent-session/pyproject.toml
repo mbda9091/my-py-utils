@@ -1,5 +1,5 @@
 [project]
-name = "session-scan"
+name = "agent-session"
 version = "0.1.0"
 description = "Discover local DSH and Codex session files with lazy message readers."
 readme = "README.md"
@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.scripts]
-session-scan = "session_scan.main:main"
+agent-session = "agent_session.main:main"
 
 [build-system]
 requires = ["uv_build>=0.8.17,<0.9.0"]

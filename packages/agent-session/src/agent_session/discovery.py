@@ -128,7 +128,7 @@ def _index_snapshot(database: Path) -> Generator[Path, None, None]:
     if before[0] is None:
         msg = "Codex metadata index disappeared"
         raise FileNotFoundError(msg)
-    with TemporaryDirectory(prefix="session-scan-index-") as directory:
+    with TemporaryDirectory(prefix="agent-session-index-") as directory:
         target = Path(directory) / database.name
         for source, stamp in zip(sources, before, strict=True):
             if stamp is not None:

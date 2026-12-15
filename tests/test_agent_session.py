@@ -10,16 +10,24 @@ if TYPE_CHECKING:
 
 import pytest
 import zstandard
-from session_scan import reader as reader_module
-from session_scan.discovery import discover
-from session_scan.main import main
-from session_scan.messages import iter_messages
-from session_scan.models import Json, Object, ScanError, Source, timestamp
-from session_scan.reader import SessionReader
+from agent_session import reader as reader_module
+from agent_session.discovery import discover
+from agent_session.main import main
+from agent_session.messages import iter_messages
+from agent_session.models import Json, Object, ScanError, Source, timestamp
+from agent_session.reader import SessionReader
 
 STAMP = "2026-11-19T08:00:00Z"
 MILLISECONDS = 1795075200000
 INVALID_ARGUMENTS = 2
+
+
+@pytest.mark.parametrize(("args", "code"), [([], 2), (["unknown"], 2), (["--help"], 0)])
+def test_root_requires_action(args: list[str], code: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agent_session.main.discover", pytest.fail)
+    with pytest.raises(SystemExit) as caught:
+        main(args)
+    assert caught.value.code == code
 
 
 def write_session(  # noqa: PLR0913 - independent format, header and fault-injection options
@@ -334,11 +342,11 @@ def test_opening_size_does_not_chase_appends(tmp_path: Path) -> None:
 
 def test_json_cli_and_partial_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = write_session(tmp_path)
-    assert main(["--source", "codex", "--codex-home", str(tmp_path)]) == 0
+    assert main(["scan", "--source", "codex", "--codex-home", str(tmp_path)]) == 0
     result = json.loads(capsys.readouterr().out)
     assert [entry["path"] for entry in result["results"]] == [str(path)]
     path.write_text("invalid header\n")
-    assert main(["--source", "codex", "--codex-home", str(tmp_path)]) == 1
+    assert main(["scan", "--source", "codex", "--codex-home", str(tmp_path)]) == 1
     assert json.loads(capsys.readouterr().out)["errors"]
 
 
@@ -346,12 +354,12 @@ def test_help_and_invalid_args_do_not_discover(monkeypatch: pytest.MonkeyPatch) 
     def unexpected(**_kwargs: object) -> None:
         pytest.fail("Discovery called for help/invalid arguments")
 
-    monkeypatch.setattr("session_scan.main.discover", unexpected)
+    monkeypatch.setattr("agent_session.main.discover", unexpected)
     with pytest.raises(SystemExit) as caught:
-        main(["--help"])
+        main(["scan", "--help"])
     assert caught.value.code == 0
     with pytest.raises(SystemExit) as caught:
-        main(["--format", "json"])
+        main(["scan", "--format", "json"])
     assert caught.value.code == INVALID_ARGUMENTS
 
 

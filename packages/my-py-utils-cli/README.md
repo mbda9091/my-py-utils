@@ -11,12 +11,16 @@ Install once:
 uv tool install --editable packages/my-py-utils-cli
 ```
 
+`agent-session scan` replaces `session-scan`. Reinstall the aggregate tool when
+upgrading and update any scripts that use the old entry point. A separately
+installed old tool is not removed by this package.
+
 Then run commands directly:
 
 ```bash
 codex-hook-ctl --help
 codex-session-export --help
-session-scan --help
+agent-session scan --help
 hello-util --help
 video2audio --help
 mac-cache-cleaner --help

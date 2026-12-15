@@ -1,15 +1,19 @@
-# session-scan
+# agent-session
+
+Replace `session-scan …` with `agent-session scan …` and `session_scan` imports
+with `agent_session`. There is no compatibility alias. Upgrade the aggregate
+installation in sync with scripts and skills that call the old command.
 
 Find actual local Codex and DSH session files by working directory and message
 time, returning one JSON object. Files without an independent record are ignored.
 
 ```bash
-uv run session-scan --source codex --codex-home ~/.codex
-uv run session-scan --source dsh --dsh-root ~/.dsh/sessions
-uv run session-scan --directory ~/Code/project
-uv run session-scan --directory ~/Code/a --directory ~/Code/b --exact-directory
-uv run session-scan --since 2026-11-19 --until 2026-11-20
-uv run session-scan --directory ~/Code/project --since 2026-11-19T10:00:00+08:00
+uv run agent-session scan --source codex --codex-home ~/.codex
+uv run agent-session scan --source dsh --dsh-root ~/.dsh/sessions
+uv run agent-session scan --directory ~/Code/project
+uv run agent-session scan --directory ~/Code/a --directory ~/Code/b --exact-directory
+uv run agent-session scan --since 2026-11-19 --until 2026-11-20
+uv run agent-session scan --directory ~/Code/project --since 2026-11-19T10:00:00+08:00
 ```
 
 No format flag is needed. Directory filters match the recorded working directory,
@@ -56,9 +60,9 @@ The Python API keeps discovery separate from message reading:
 
 ```python
 from pathlib import Path
-from session_scan.discovery import discover
-from session_scan.messages import iter_messages
-from session_scan.reader import SessionReader
+from agent_session.discovery import discover
+from agent_session.messages import iter_messages
+from agent_session.reader import SessionReader
 
 found = discover(codex_home=Path("~/.codex").expanduser())
 for session in found.files:
