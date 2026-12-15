@@ -34,6 +34,8 @@ class Link:
     turn: str | None = None
     step: int | None = None
     tool: bool | None = None
+    model: str | None = None
+    model_source: str | None = None
 
 
 @dataclass
@@ -85,6 +87,8 @@ class Tracker:
     header: Header
     filters: Filters
     current: str | None = None
+    selected: str | None = None
+    contexts: dict[str, str] = field(default_factory=dict[str, str])
     native: list[tuple[str, Question]] = field(default_factory=list[tuple[str, Question]])
     fallback: list[tuple[str, Question]] = field(default_factory=list[tuple[str, Question]])
 
@@ -92,6 +96,13 @@ class Tracker:
         dsh = self.header.source == "dsh"
         row = event.row
         data = obj(row.get("data" if dsh else "payload"))
+        if row.get("type") == "model/selection":
+            self.selected = text(data.get("model"))
+            return
+        if row.get("type") == "turn_context":
+            if context_turn := _id(data.get("turn_id")):
+                self.contexts[context_turn] = text(data.get("model")) or ""
+            return
         kind = row.get("type") if dsh else data.get("type")
         turn = _id(data.get("turn" if dsh else "turn_id")) or self.current
         if turn is not None:
@@ -103,11 +114,25 @@ class Tracker:
         if event.kind == "user":
             self._question(event, data, turn)
         elif event.kind.startswith("codex_") or (dsh and event.kind == "assistant"):
-            self.activity.links[self.header.path, event.line] = Link(
-                turn, natural(data.get("step")), _tool(data) if dsh else None
-            )
+            self.activity.links[self.header.path, event.line] = self._link(data, turn)
             if turn is not None and data.get("interrupted") is True:
                 self.activity.bounds[turn].interrupted = True
+
+    def _link(self, data: Object, turn: str | None) -> Link:
+        dsh = self.header.source == "dsh"
+        source = obj(obj(data.get("message")).get("source")) if dsh else data
+        model = text(source.get("model"))
+        evidence = "record"
+        if not model:
+            model = self.selected if dsh else self.contexts.get(turn or "") or None
+            evidence = "selection" if dsh else "turn_context"
+        return Link(
+            turn,
+            natural(data.get("step")),
+            _tool(data) if dsh else None,
+            model,
+            evidence if model else None,
+        )
 
     def _boundary(self, kind: Json, turn: str, bounds: Bounds, event: Event, data: Object) -> None:
         if kind in ("task_started", "turn/start"):

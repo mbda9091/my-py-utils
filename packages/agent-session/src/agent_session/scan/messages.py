@@ -116,7 +116,7 @@ def _codex_kind(row: Object, header: Header, *, usage: bool) -> Kind | None:
 
 def _request_kind(row: Object, header: Header) -> Kind | None:
     if header.source == "dsh":
-        if row.get("type") in ("turn/start", "turn/end"):
+        if row.get("type") in ("turn/start", "turn/end", "model/selection"):
             return "boundary"
         if row.get("type") == "user/message" and row.get("surfaceOp") == "append":
             data = obj(row.get("data"))
@@ -125,10 +125,14 @@ def _request_kind(row: Object, header: Header) -> Kind | None:
                 "schedule",
             ):
                 return "user"
-    elif row.get("type") == "event_msg" and obj(row.get("payload")).get("type") in (
-        "task_started",
-        "task_complete",
-        "turn_aborted",
+    elif row.get("type") == "turn_context" or (
+        row.get("type") == "event_msg"
+        and obj(row.get("payload")).get("type")
+        in (
+            "task_started",
+            "task_complete",
+            "turn_aborted",
+        )
     ):
         return "boundary"
     return None

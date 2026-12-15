@@ -59,6 +59,8 @@ class Call:
             "turn_id": self.link.turn,
             "step": self.link.step,
             "tool_call": self.link.tool,
+            "model": self.link.model,
+            "model_source": self.link.model_source,
             **asdict(self.item.usage),
         }
 
@@ -81,6 +83,38 @@ def metrics(calls: list[Call]) -> Object:
     }
 
 
+def _cache(calls: list[Call]) -> Object:
+    # Codex reports cached input as a subset. DSH reports separate token pools.
+    inputs = cached = samples = 0
+    for call in calls:
+        usage = call.item.usage
+        total, hits = usage.input_tokens, usage.cache_read_tokens
+        if call.source == "codex" and total is not None and hits is not None and hits <= total:
+            inputs += total
+            cached += hits
+            samples += 1
+    return {"cache_hit_rate": cached / inputs if inputs else None, "cache_sample_count": samples}
+
+
+def models(calls: list[Call], summarize: Callable[[list[Call]], Object]) -> Object:
+    groups: dict[tuple[Source, str | None], list[Call]] = defaultdict(list)
+    for call in calls:
+        groups[call.source, call.link.model].append(call)
+    known = sum(call.link.model is not None for call in calls)
+    rows: list[Json] = []
+    for source, model in sorted(groups, key=lambda k: (k[0], k[1] or "")):
+        items = groups[source, model]
+        rows.append({"source": source, "model": model, **summarize(items), **_cache(items)})
+    return {
+        "models": rows,
+        "model_coverage": {
+            "known_count": known,
+            "unknown_count": len(calls) - known,
+            "share": known / len(calls) if calls else None,
+        },
+    }
+
+
 def trends(calls: list[Call], summarize: Callable[[list[Call]], Object]) -> Object:
     projects: dict[str | None, list[Call]] = defaultdict(list)
     dates: dict[str, list[Call]] = defaultdict(list)
@@ -97,6 +131,7 @@ def trends(calls: list[Call], summarize: Callable[[list[Call]], Object]) -> Obje
             }
         )
     return {
+        **models(calls, summarize),
         "projects": [
             {"cwd": cwd, **summarize(projects[cwd])}
             for cwd in sorted(projects, key=lambda p: p or "")

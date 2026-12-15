@@ -89,6 +89,15 @@ count. Unassigned calls remain in usage. `tool_call_count` counts model outputs
 with at least one explicit tool call, not individual tools. Without evidence
 `tool_call` is null. A small token count is not a measure of task quality.
 
+`agent-session usage --source codex --since 2026-11-01` includes `models`
+grouped by platform and recorded model, plus `model_coverage`. An explicit
+record wins over a preceding same-turn Codex context or active DSH selection.
+`model_source` gives that evidence. Unknown models are included as null, never
+filled from current preferences. `cache_hit_rate` divides summed cache reads by
+summed input on comparable calls only (`cache_sample_count`). DSH reports
+separate input and cache pools; its rate is null, as is any zero denominator.
+These are descriptive statistics, not a ranking of model quality.
+
 `usage` exits 0 (`completed`) even for an empty match, 1 (`partial_failure`)
 for gaps including a missing requested platform, or 2 (`unavailable`) if no
 platform is accessible. Either Codex session directory suffices. Invalid options

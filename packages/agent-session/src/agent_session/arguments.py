@@ -38,8 +38,8 @@ def parse(argv: list[str] | None) -> Query:
     actions.add_parser(
         "usage",
         parents=[parser],
-        help="Report per-call output tokens and length distributions",
-        description="Output distributions, project/date trends, requests and turn efficiency.",
+        help="Report usage, output distributions, turns and models",
+        description="Output distributions, project/date trends, turns and model coverage.",
     )
     args = root.parse_args(argv)
     try:
