@@ -64,6 +64,7 @@ class Issue:
     path: Path
     message: str
     line_number: int | None = None
+    source: Source | None = None
 
     def as_json(self) -> Object:
         return {

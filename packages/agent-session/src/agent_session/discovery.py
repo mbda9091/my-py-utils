@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from stat import S_ISDIR
@@ -200,6 +201,26 @@ def _apply_index(session: SessionFile, row: Object, result: Discovery) -> None:
         session.updated_at_source = "codex_index"
 
 
+def _add_root(
+    root: Path, source: Source, result: Discovery, seen: set[tuple[Source, Path]]
+) -> None:
+    first_error, first_warning = len(result.errors), len(result.warnings)
+    for path in _candidates(root, source, result):
+        if (source, path) in seen:
+            continue
+        seen.add((source, path))
+        try:
+            result.files.append(_file(path, source))
+        except ScanError as error:
+            result.errors.append(error.issue)
+        except OSError:
+            result.errors.append(Issue("file_read_error", path, "Cannot read candidate file"))
+    # Preserve attribution even for invalid headers and overlapping source roots.
+    for issues, start in ((result.errors, first_error), (result.warnings, first_warning)):
+        for index in range(start, len(issues)):
+            issues[index] = replace(issues[index], source=source)
+
+
 def discover(*, codex_home: Path | None = None, dsh_root: Path | None = None) -> Discovery:
     """Discover actual files, never enumerate metadata-only sessions or parse message rows."""
     result = Discovery()
@@ -211,16 +232,7 @@ def discover(*, codex_home: Path | None = None, dsh_root: Path | None = None) ->
         roots.append((normalize(dsh_root), "dsh"))
     seen: set[tuple[Source, Path]] = set()
     for root, source in roots:
-        for path in _candidates(root, source, result):
-            if (source, path) in seen:
-                continue
-            seen.add((source, path))
-            try:
-                result.files.append(_file(path, source))
-            except ScanError as error:
-                result.errors.append(error.issue)
-            except OSError:
-                result.errors.append(Issue("file_read_error", path, "Cannot read candidate file"))
+        _add_root(root, source, result, seen)
     if codex_home is not None:
         _enrich(codex_home, result)
     result.files.sort(

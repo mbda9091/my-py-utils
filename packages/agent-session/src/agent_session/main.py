@@ -5,12 +5,17 @@ import json
 from .arguments import parse
 from .discovery import discover
 from .scan.service import select_files
+from .usage.service import report
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
     filters = args.filters
     try:
+        if args.action == "usage":
+            code, data = report(args)
+            print(json.dumps(data, ensure_ascii=False))
+            return code
         found = discover(codex_home=args.codex_home, dsh_root=args.dsh_root)
         entries, summary, errors = select_files(found, filters)
         code = 2 if not found.available_roots else int(bool(errors))

@@ -19,7 +19,7 @@ packages/
   repo-security/       Repository-local scanners, setup recovery and Git hooks
   codex-hook-ctl/      Record and inject custom Codex hooks by name
   codex-session-export/ Export Codex sessions as normalized rollout JSONL
-  agent-session/        Discover DSH/Codex files; lazy message adapters
+  agent-session/        Scan DSH/Codex sessions and report output token usage
   workspacectl/         Controller for requirement and collaboration Git worktrees
   my-py-utils-cli/      Aggregate installer for all workspace CLI commands
 tests/                  Workspace-level tests
@@ -36,7 +36,7 @@ Codex 会话导出：
 [方案文档](docs/codex-session-export-design.md) ·
 [实施文档](docs/codex-session-export-implementation.md)。
 
-DSH / Codex 会话文件扫描：
+DSH / Codex 会话扫描与输出 token 统计：
 [使用说明](packages/agent-session/README.md) ·
 [方案与验收](docs/archive/session-scan-plan.md)。
 
@@ -58,6 +58,7 @@ uv run --package node-modules-cleaner node-modules-cleaner ~/Code --dry-run
 uv run --package codex-hook-ctl codex-hook-ctl --help
 uv run --package codex-session-export codex-session-export --directory ~/Code/my-py-utils --output ~/Downloads/codex-export
 uv run --package agent-session agent-session scan --help
+uv run --package agent-session agent-session usage --help
 uv run --package skill-sync skill-sync --help
 uv run --package workspacectl workspacectl --help
 uv run --package private-pack private-pack --help

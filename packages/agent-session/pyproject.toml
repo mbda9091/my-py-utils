@@ -1,7 +1,7 @@
 [project]
 name = "agent-session"
 version = "0.1.0"
-description = "Discover local DSH and Codex session files with lazy message readers."
+description = "Scan local DSH and Codex sessions and report per-call output token usage."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

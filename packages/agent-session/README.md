@@ -4,8 +4,9 @@ Replace `session-scan …` with `agent-session scan …` and `session_scan` impo
 with `agent_session`. There is no compatibility alias. Upgrade the aggregate
 installation in sync with scripts and skills that call the old command.
 
-Find actual local Codex and DSH session files by working directory and message
-time, returning one JSON object. Files without an independent record are ignored.
+`scan` finds local session files by working directory and message time. `usage`
+reports recorded output tokens by call time. Both return a single JSON object.
+Files without an independent record are ignored.
 
 ```bash
 uv run agent-session scan --source codex --codex-home ~/.codex
@@ -14,6 +15,9 @@ uv run agent-session scan --directory ~/Code/project
 uv run agent-session scan --directory ~/Code/a --directory ~/Code/b --exact-directory
 uv run agent-session scan --since 2026-11-19 --until 2026-11-20
 uv run agent-session scan --directory ~/Code/project --since 2026-11-19T10:00:00+08:00
+uv run agent-session usage
+uv run agent-session usage --source dsh --since 2026-11-19 --until 2026-11-19
+uv run agent-session usage --source codex --directory ~/Code/project --since 2026-11-19T00:00:00Z
 ```
 
 No format flag is needed. Directory filters match the recorded working directory,
@@ -26,6 +30,46 @@ Date arguments use the system local timezone. `--since` includes its boundary;
 `--until` is exclusive. Exact datetime arguments must include `Z` or an offset.
 Either boundary may be omitted. Parsed UTC boundaries and local date offsets are
 returned in `filters`, including any daylight-saving differences.
+
+Both actions default to `--source all`. Use `--codex-home` to override
+`CODEX_HOME` (default `~/.codex`), or `--dsh-root` to override `~/.dsh/sessions`.
+Explicit roots must be existing directories. Put options after the action.
+
+## Usage
+
+Without a time range, `usage` reads the entire eligible history. With a range,
+it looks for usage events or model outputs, then rereads matching or uncertain
+sessions and their in-scope copies from the start. A message and its usage may
+fall on different days. Earlier events still supply baselines and establish
+identity. Rereading prefixes can cost more I/O than a single full pass.
+
+- Codex: prefer `token_usage_record.payload.usage.output_tokens` by response ID
+  within a session. Dual-written token counts check coverage, not extra calls.
+  For count-only files, check each `last_token_usage` against the previous
+  cumulative output and skip repeated snapshots. Discard pure rate-limit notices.
+- DSH: use `data.usage.outputTokens` on appended model assistant messages.
+  Skip inherited history, replacements and background summaries. Deduplicate by
+  sequence within a version, then compare time and usage across versions. Keep
+  the longer matching sequence, or only the proven common prefix on divergence.
+
+Schema version 1 `results` are ordered by UTC timestamp, source, session ID,
+path and decoded line number. Each includes `kind`, `output_tokens` and `reason`.
+The report omits titles, message bodies and tool arguments. Paths and session IDs
+are local identifiers; redact them before sharing. One question can produce
+several calls. Tool results do not count as outputs. This is not a billing ledger.
+
+`sessions`, `sources` and `summary` give `known_count`, `unknown_count`,
+`known_output_tokens` and `complete`. Missing amounts are `null`, not zero.
+If `complete` is false, the sum is only a known subtotal. Check `errors` even
+when `unknown_count` is zero: an unreadable file, ambiguous duplicate or missing
+coverage need not identify a specific call. `warnings` do not invalidate totals.
+
+`usage` exits 0 (`completed`) even for an empty match, 1 (`partial_failure`)
+for gaps including a missing requested platform, or 2 (`unavailable`) if no
+platform is accessible. Either Codex session directory suffices. Invalid options
+exit 2 with stderr only. Interruption exits 130 and may produce no JSON.
+
+## Scan
 
 Without time conditions, only headers and necessary index metadata are read.
 With time conditions, directory exclusions happen first; remaining files are
@@ -55,6 +99,8 @@ WAL/rollback journal, so SQLite cannot create or update sidecars in the source
 directory. Copies are bounded to the observed sizes and removed after use. A
 source change during copying reports an index error and preserves file-header
 metadata. This adds temporary disk I/O proportional to the index and its journals.
+
+## Python API and reader limits
 
 The Python API keeps discovery separate from message reading. For repeatable
 reads use `agent_session.scan.service.open_session(session)`: it bounds each
@@ -114,6 +160,7 @@ cross-file snapshots or successful Codex resume. It does not reconstruct
 historical packed deltas or expand history from a different file. Errors are
 structured and contain locations, not dialogue content.
 
-Exit codes: 0 completed (including no matches), 1 partial failure, 2 invalid
-arguments/source, 130 interrupted. Diagnostics belong on stderr; scan results
-are JSON on stdout. `--help` and argument errors do not inspect session data.
+`scan` exits 0 on completion (including no matches), 1 on partial failure,
+2 for invalid arguments/source and 130 on interruption. A missing default
+platform is only a warning if another root is available. `--help` and argument
+errors do not inspect session data.

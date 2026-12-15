@@ -21,6 +21,7 @@ Then run commands directly:
 codex-hook-ctl --help
 codex-session-export --help
 agent-session scan --help
+agent-session usage --help
 hello-util --help
 video2audio --help
 mac-cache-cleaner --help
