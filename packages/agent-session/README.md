@@ -4,6 +4,13 @@ Replace `session-scan …` with `agent-session scan …` and `session_scan` impo
 with `agent_session`. There is no compatibility alias. Upgrade the aggregate
 installation in sync with scripts and skills that call the old command.
 
+Check `command -v agent-session`, `agent-session scan --help` and
+`agent-session usage --help` in the target environment. Update external callers
+such as `summarize-sessions` before switching. A separate old tool installation
+is not removed. To roll back, restore the previous package, aggregate installer,
+lockfile and callers together, then resync that environment. Both versions read
+the original sessions; no data migration or session rewrite is required.
+
 `scan` finds local session files by working directory and message time. `usage`
 reports recorded output tokens by call time. Both return a single JSON object.
 Files without an independent record are ignored.
@@ -18,6 +25,7 @@ uv run agent-session scan --directory ~/Code/project --since 2026-11-19T10:00:00
 uv run agent-session usage
 uv run agent-session usage --source dsh --since 2026-11-19 --until 2026-11-19
 uv run agent-session usage --source codex --directory ~/Code/project --since 2026-11-19T00:00:00Z
+uv run agent-session usage --since 2026-11-19 --until 2026-11-20
 ```
 
 No format flag is needed. Directory filters match the recorded working directory,
@@ -38,10 +46,17 @@ Explicit roots must be existing directories. Put options after the action.
 ## Usage
 
 Without a time range, `usage` reads the entire eligible history. With a range,
-it looks for usage events or model outputs, then rereads matching or uncertain
+it looks for usage events, model outputs or inputs, then rereads matching or uncertain
 sessions and their in-scope copies from the start. A message and its usage may
 fall on different days. Earlier events still supply baselines and establish
 identity. Rereading prefixes can cost more I/O than a single full pass.
+
+For the same window, `scan` can find an unanswered question but `usage.results`
+will have no call for it. Check `efficiency.question_count` instead. Conversely,
+a delayed usage event can appear without a matching `scan` message. To reconcile
+a report, check `status` and `errors` first, then sum `known_output_tokens`
+within **one** grouping (for example `models`, including null) and compare it
+with `summary`. Do not add different groupings together.
 
 - Codex: prefer `token_usage_record.payload.usage.output_tokens` by response ID
   within a session. Dual-written token counts check coverage, not extra calls.
