@@ -30,6 +30,7 @@ class Decision:
     kind: Kind | None = None
     errors: list[Issue] = field(default_factory=list[Issue])
     started: bool = False
+    compaction: bool = False
 
 
 @dataclass
@@ -79,6 +80,11 @@ def _probe(session: SessionFile, filters: Filters, strategy: Strategy) -> Decisi
                     events(reader, usage=True, requests=strategy == "requests")
                 ) as records:
                     for event in records:
+                        if event.kind == "compaction":
+                            result.compaction |= event.stamp is None or filters.contains(
+                                event.stamp
+                            )
+                            continue
                         if (
                             event.kind != "boundary"
                             and event.stamp is not None

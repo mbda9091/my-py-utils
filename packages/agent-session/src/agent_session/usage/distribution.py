@@ -4,11 +4,12 @@ from bisect import bisect_right
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from agent_session.models import Json, Object
 
 
-def distribution(values: list[int]) -> Object:
-    ordered = sorted(values)
+def rank_statistics(ordered: Sequence[float]) -> Object:
     n = len(ordered)
     result: Object = {
         "min": ordered[0] if n else None,
@@ -17,6 +18,13 @@ def distribution(values: list[int]) -> Object:
     }
     for percentile in (50, 90, 95, 99):
         result[f"p{percentile}"] = ordered[(percentile * n - 1) // 100] if n else None
+    return result
+
+
+def distribution(values: list[int]) -> Object:
+    ordered = sorted(values)
+    n = len(ordered)
+    result = rank_statistics(ordered)
     buckets: list[Json] = []
     lower = start = 0
     for upper in (500, 1000, 2000, 4000, 8000, None):

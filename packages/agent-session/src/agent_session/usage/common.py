@@ -7,6 +7,8 @@ from agent_session.models import Issue, ScanError
 from agent_session.scan.messages import events
 from agent_session.scan.service import open_session
 
+from .compactions import Fact
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from datetime import datetime
@@ -45,12 +47,17 @@ class Stream:
     tracker: Tracker | None = None
     errors: list[Issue] = field(default_factory=list[Issue])
     complete: bool = False
+    compactions: list[Fact] = field(default_factory=list[Fact])
 
     @property
     def events(self) -> Iterator[Event]:
         try:
             with open_session(self.session) as reader:
-                for event in events(reader, usage=True, requests=self.tracker is not None):
+                requests = self.tracker is not None or reader.source == "dsh"
+                for event in events(reader, usage=True, requests=requests):
+                    if event.kind == "compaction":
+                        self.compactions.append(Fact.extract(event, reader.path))
+                        continue
                     if self.tracker:
                         self.tracker.observe(event)
                     if event.kind not in ("user", "boundary"):
@@ -72,6 +79,7 @@ class Group:
     filters: Filters
     files: list[Stream] = field(default_factory=list[Stream])
     details: list[Detail] = field(default_factory=list[Detail])
+    compaction_only: bool = False
     errors: list[Issue] = field(default_factory=list[Issue])
 
     def error(self, code: str, path: Path, line: int | None = None) -> None:

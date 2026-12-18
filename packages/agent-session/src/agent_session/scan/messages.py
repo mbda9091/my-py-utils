@@ -88,7 +88,7 @@ def _dsh_role(row: Object, reader: SessionReader, line: int) -> Literal["user", 
     return None
 
 
-Kind = Literal["user", "assistant", "codex_record", "codex_count", "boundary"]
+Kind = Literal["user", "assistant", "codex_record", "codex_count", "boundary", "compaction"]
 
 
 @dataclass(frozen=True)
@@ -116,6 +116,8 @@ def _codex_kind(row: Object, header: Header, *, usage: bool) -> Kind | None:
 
 def _request_kind(row: Object, header: Header) -> Kind | None:
     if header.source == "dsh":
+        if row.get("type") in ("compaction/summary", "compaction/end"):
+            return "compaction"
         if row.get("type") in ("turn/start", "turn/end", "model/selection"):
             return "boundary"
         if row.get("type") == "user/message" and row.get("surfaceOp") == "append":
@@ -154,7 +156,7 @@ def events(reader: SessionReader, *, usage: bool, requests: bool = False) -> Gen
             continue
         value = row.get("time" if dsh else "timestamp")
         stamp = timestamp(value, milliseconds=dsh)
-        if stamp is None and not (requests and kind in ("user", "boundary")):
+        if stamp is None and not (requests and kind in ("user", "boundary", "compaction")):
             code = "missing_message_time" if value is None else "invalid_message_time"
             reader.errors.append(Issue(code, reader.path, "Message has no valid event time", line))
         yield Event(kind, stamp, line, natural(row.get("seq" if dsh else "ordinal")), row)

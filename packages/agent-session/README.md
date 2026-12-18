@@ -12,7 +12,7 @@ lockfile and callers together, then resync that environment. Both versions read
 the original sessions; no data migration or session rewrite is required.
 
 `scan` finds local session files by working directory and message time. `usage`
-reports recorded output tokens by call time. Both return a single JSON object.
+reports model calls and DSH compactions separately. Both return a single JSON object.
 Files without an independent record are ignored.
 
 ```bash
@@ -46,10 +46,10 @@ Explicit roots must be existing directories. Put options after the action.
 ## Usage
 
 Without a time range, `usage` reads the entire eligible history. With a range,
-it looks for usage events, model outputs or inputs, then rereads matching or uncertain
-sessions and their in-scope copies from the start. A message and its usage may
-fall on different days. Earlier events still supply baselines and establish
-identity. Rereading prefixes can cost more I/O than a single full pass.
+it looks for usage events, model outputs, inputs or DSH compaction summaries and
+ends, then rereads matching or uncertain sessions and their in-scope copies from
+the start. A message and its usage may fall on different days. Earlier events
+still supply baselines and establish identity. Rereading prefixes can cost more I/O than a single full pass.
 
 For the same window, `scan` can find an unanswered question but `usage.results`
 will have no call for it. Check `efficiency.question_count` instead. Conversely,
@@ -62,8 +62,8 @@ with `summary`. Do not add different groupings together.
   within a session. Dual-written token counts check coverage, not extra calls.
   For count-only files, check each `last_token_usage` against the previous
   cumulative output and skip repeated snapshots. Discard pure rate-limit notices.
-- DSH: use `data.usage.outputTokens` on appended model assistant messages.
-  Skip inherited history, replacements and background summaries. Deduplicate by
+- DSH ordinary calls: use `data.usage.outputTokens` on appended model assistant
+  messages. Skip inherited history, replacements and compactions. Deduplicate by
   sequence within a version, then compare time and usage across versions. Keep
   the longer matching sequence, or only the proven common prefix on divergence.
 
@@ -118,6 +118,55 @@ for gaps including a missing requested platform, or 2 (`unavailable`) if no
 platform is accessible. Either Codex session directory suffices. Invalid options
 exit 2 with stderr only. Interruption exits 130 and may produce no JSON.
 
+### DSH compactions
+
+```bash
+uv run agent-session usage --source dsh --directory . --since 2026-12-01
+```
+
+`usage` adds a top-level `compactions` object for `--source dsh` and `--source all`
+(the default). It contains only DSH data; `--source codex` omits it. Compactions
+do not count as ordinary calls, questions or turns. Check `compactions.complete`
+and `diagnostics` for coverage gaps, and each metric's `known_count` and
+`unknown_count` before comparing distributions.
+
+`compactions.results` has one row per session and compaction ID. The summary
+timestamp determines the window, or the end timestamp if no summary exists.
+`summary.summary_count` counts generated summaries even if the end reports an
+error or is missing. The `normal`, `failed` and `unknown` end counts instead
+partition `record_count`. An end alone contributes no summary metrics; a start
+alone creates no row. Normal completion does not prove that history was replaced.
+`models` groups by summary provider and model; `sessions` gives per-session counts.
+
+`shadowed_tokens` estimates history covered, not input size or net savings.
+In `request_usage`, **`effective_input_tokens = total_tokens - output_tokens`**
+includes cache reads and writes. For example, 43,947 total minus 3,159 output
+gives 40,788 input, even when `input_tokens` reports only 3 uncached tokens.
+Subtract per request before computing percentiles. Missing or invalid operands
+or a total below output give `null`. Do not add cache or reasoning again; output
+is not a count of tokens retained in the summary text.
+
+Use `compactions.tuning` to compare similar workloads before and after one change:
+
+- `budgets`: compare P95 `output_budget_utilization` (output divided by the
+  recorded summary `maxTokens`) within the same provider, model and cap. Values
+  above 1 are flagged and excluded from this distribution.
+- `intervals`: compare ordinary calls and elapsed milliseconds between adjacent
+  in-window summaries in one session. Elapsed time includes idle time. Short
+  intervals alone do not identify an automatic trigger or actual retention.
+- `overhead.compaction_token_cost_ratio`: summary tokens divided by summary plus
+  ordinary request tokens, using **total** tokens across all matching DSH sessions,
+  including those without summaries. Unknown costs (including end-only rows),
+  coverage gaps or a zero denominator give `null`. This is not a price ratio.
+
+For DSH 0.3.0-rc.3's basic policy, let `M = contextWindow - ordinary output cap`.
+The automatic threshold is `floor(min(contextWindow × thresholdRatio, M - headroomTokens))`;
+the retention budget is `retainTokens` or `floor(M × retainRatio)`. With a 272,000
+window, 32,000 ordinary cap, 65,536 headroom and ratios 0.8 and 0.16, these are
+174,464 and 38,400. Lowering 0.8 to 0.75 alone leaves that threshold unchanged.
+These are configuration examples, not recovered historical settings. The report
+does not infer triggers, compression ratios or context freed.
+
 ## Scan
 
 Without time conditions, only headers and necessary index metadata are read.
@@ -156,7 +205,8 @@ reads use `agent_session.scan.service.open_session(session)`: it bounds each
 pass to the file size observed during discovery and checks the file identity.
 `scan(found, filters)` in that module matches dialogue. Its internal
 `usage_evidence` strategy instead looks for usage events or assistant outputs.
-`usage` uses `requests`, which adds user inputs to those candidates.
+`usage` uses `requests`, which adds user inputs and separately flags DSH
+compaction candidates.
 `batch.candidates()` retains uncertain matches and related versions of a
 session. This is not a CLI flag; normal scans still match dialogue only.
 
