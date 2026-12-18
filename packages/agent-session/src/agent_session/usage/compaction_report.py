@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from agent_session.models import Json, Object
 
+    from .compactions import Compactions
     from .trends import Call
 
 
@@ -87,7 +88,7 @@ def _budget(rows: list[Object]) -> Object:
     }
 
 
-def _groups(rows: list[Object]) -> tuple[list[Json], list[Json]]:
+def _groups(rows: list[Object], *, include_models: bool = True) -> tuple[list[Json], list[Json]]:
     groups: dict[tuple[str | None, str | None], list[Object]] = defaultdict(list)
     for row in rows:
         groups[text(row["provider"]), text(row["model"])].append(row)
@@ -96,7 +97,8 @@ def _groups(rows: list[Object]) -> tuple[list[Json], list[Json]]:
     for provider, model in sorted(groups, key=lambda k: (None in k, k[0] or "", k[1] or "")):
         group = groups[provider, model]
         route: Object = {"provider": provider, "model": model}
-        models.append({**route, **_summary(group)})
+        if include_models:
+            models.append({**route, **_summary(group)})
         caps: dict[int | None, list[Object]] = defaultdict(list)
         for row in group:
             if row["has_summary"]:
@@ -108,15 +110,38 @@ def _groups(rows: list[Object]) -> tuple[list[Json], list[Json]]:
     return models, budgets
 
 
+def _interval_stats(tuning: list[Object], pairs: int) -> Object:
+    return {
+        field: _stats(_values(tuning, field), pairs)
+        for field in ("requests_between_compactions", "interval_ms")
+    }
+
+
 def _intervals(rows: list[Object]) -> Object:
     summaries = [row for row in rows if row["has_summary"]]
     # Each session's first summary is not an unknown interval: there is no pair.
     pairs = len(summaries) - len({text(row["session_id"]) for row in summaries})
     tuning = [obj(row["tuning"]) for row in summaries]
-    return {
-        field: _stats(_values(tuning, field), pairs)
-        for field in ("requests_between_compactions", "interval_ms")
-    }
+    return _interval_stats(tuning, pairs)
+
+
+def _presets(rows: list[Object], intervals: dict[str, list[Object]]) -> list[Json]:
+    groups: dict[str | None, list[Object]] = defaultdict(list)
+    for row in rows:
+        groups[text(row["agent_preset"])].append(row)
+    result: list[Json] = []
+    for preset in sorted(groups, key=lambda p: (p is None, p or "")):
+        group = groups[preset]
+        pairs = intervals.get(preset or "", [])
+        _, budgets = _groups(group, include_models=False)
+        result.append(
+            {
+                "agent_preset": preset,
+                **_summary(group),
+                "tuning": {"budgets": budgets, "intervals": _interval_stats(pairs, len(pairs))},
+            }
+        )
+    return result
 
 
 def _overhead(rows: list[Object], calls: list[Call], *, valid: bool) -> Object:
@@ -133,23 +158,18 @@ def _overhead(rows: list[Object], calls: list[Call], *, valid: bool) -> Object:
     }
 
 
-def report(
-    rows: list[Object],
-    calls: list[Call],
-    diagnostics: list[Json],
-    *,
-    complete: bool,
-    invalid_total: bool,
-) -> Object:
+def report(data: Compactions, calls: list[Call]) -> Object:
+    rows = data.rows
     sessions: dict[str, list[Object]] = defaultdict(list)
     for row in rows:
         sessions[str(row["session_id"])].append(row)
     models, budgets = _groups(rows)
     return {
         "source": "dsh",
-        "complete": complete,
+        "complete": data.complete,
         "summary": _summary(rows),
         "models": models,
+        "presets": _presets(rows, data.preset_intervals),
         "sessions": [
             {"session_id": key, "record_count": len(group), **_counts(group)}
             for key, group in sorted(sessions.items())
@@ -158,7 +178,7 @@ def report(
         "tuning": {
             "budgets": budgets,
             "intervals": _intervals(rows),
-            "overhead": _overhead(rows, calls, valid=complete and not invalid_total),
+            "overhead": _overhead(rows, calls, valid=data.complete and not data.invalid_total),
         },
-        "diagnostics": diagnostics,
+        "diagnostics": data.diagnostics,
     }

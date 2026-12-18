@@ -183,13 +183,7 @@ def summarize(query: Query, batch: Batch) -> tuple[int, Object]:
                 str(row["compaction_id"]),
             )
         )
-        result["compactions"] = compaction_report.report(
-            compactions.rows,
-            dsh_totals.calls,
-            compactions.diagnostics,
-            complete=compactions.complete,
-            invalid_total=compactions.invalid_total,
-        )
+        result["compactions"] = compaction_report.report(compactions, dsh_totals.calls)
     return code, result
 
 

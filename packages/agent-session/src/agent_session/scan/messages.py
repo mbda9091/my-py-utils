@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from datetime import datetime
 
+    from agent_session.history import PresetState
     from agent_session.models import Header, Object
     from agent_session.reader import SessionReader
 
@@ -140,13 +141,15 @@ def _request_kind(row: Object, header: Header) -> Kind | None:
     return None
 
 
-def events(reader: SessionReader, *, usage: bool, requests: bool = False) -> Generator[Event]:
+def events(
+    reader: SessionReader, *, usage: bool, requests: bool = False, preset: PresetState | None = None
+) -> Generator[Event]:
     header = reader.header
     if header is None:
         msg = "Reader is not open"
         raise RuntimeError(msg)
     dsh = header.source == "dsh"
-    for line, row in live_records(reader, header):
+    for line, row in live_records(reader, header, preset=preset):
         kind = _request_kind(row, header) if requests else None
         if kind is None:
             if usage and dsh and row.get("type") != "assistant/message":

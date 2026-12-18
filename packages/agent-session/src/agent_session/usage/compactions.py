@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from pathlib import Path
 
+    from agent_session.history import PresetState
     from agent_session.models import Json, Object
     from agent_session.scan.messages import Event
 
@@ -37,25 +38,35 @@ class Fact:
     identifier: str | None
     status: str | None
     values: Object
+    segment: int
 
     @classmethod
-    def extract(cls, event: Event, path: Path) -> Fact:
+    def extract(cls, event: Event, path: Path, preset: PresetState) -> Fact:
         data = obj(event.row.get("data"))
         identifier = text(data.get("compactionId"))
         if event.row["type"] == "compaction/end":
             status = "normal"
             if "error" in data:
                 status = "failed" if isinstance(data["error"], str) else "unknown"
-            return cls(path, event.line, event.stamp, identifier, status, {})
+            return cls(
+                path,
+                event.line,
+                event.stamp,
+                identifier,
+                status,
+                {"agent_preset": preset.current},
+                preset.segment,
+            )
         usage = obj(data.get("usage"))
         values: Object = {name: natural(usage.get(key)) for name, key in _USAGE.items()}
         values.update(
+            agent_preset=preset.current,
             provider=text(data.get("provider")),
             model=text(data.get("model")),
             shadowed_tokens=natural(data.get("shadowedTokenCount")),
             summary_max_tokens=natural(data.get("maxTokens")) or None,
         )
-        return cls(path, event.line, event.stamp, identifier, None, values)
+        return cls(path, event.line, event.stamp, identifier, None, values, preset.segment)
 
 
 @dataclass
@@ -82,9 +93,9 @@ class _Record:
                 codes.add("invalid_end")
         values = anchor.values.copy()
         for key, value in anchor.values.items():
-            if any(f.values[key] != value for f in self.summaries):
+            if any(f.values[key] != value for f in anchors):
                 values[key] = None
-                codes.add("identity_conflict")
+                codes.add("preset_conflict" if key == "agent_preset" else "identity_conflict")
         return anchor, stamp, status, values, codes
 
 
@@ -116,8 +127,27 @@ def _metrics(values: Object, codes: set[str]) -> Object:
 
 
 @dataclass
+class _Sample:
+    stamp: datetime
+    anchor: Fact
+    row: Object
+    segments: dict[Path, set[int]]
+
+    def continues(self, previous: _Sample) -> bool:
+        # At least one copy must witness both endpoints, and no shared copy
+        # may show an intervening switch, even if it switched back.
+        shared = self.segments.keys() & previous.segments.keys()
+        return (
+            bool(shared)
+            and self.row["agent_preset"] == previous.row["agent_preset"]
+            and all(len(self.segments[path] | previous.segments[path]) == 1 for path in shared)
+        )
+
+
+@dataclass
 class Compactions:
     rows: list[Object] = field(default_factory=list["Object"])
+    preset_intervals: dict[str, list[Object]] = field(default_factory=dict[str, list["Object"]])
     diagnostics: list[Json] = field(default_factory=list["Json"])
     complete: bool = True
     invalid_total: bool = False
@@ -166,7 +196,7 @@ class Compactions:
         # Missing ordinary usage is not a gap in the event stream or call count.
         incomplete = any(e.code != "missing_usage" for e in group.errors)
         self.complete &= not incomplete
-        samples: list[tuple[datetime, Fact, Object]] = []
+        samples: list[_Sample] = []
         gaps = any(not stream.complete for stream in group.files)
         for record in self._records(session, group):
             anchor, stamp, status, values, codes = record.resolve()
@@ -184,6 +214,7 @@ class Compactions:
                 "line_number": anchor.line,
                 "timestamp": stamp.isoformat() if stamp else None,
                 "has_summary": bool(record.summaries),
+                "agent_preset": values["agent_preset"],
                 "end_status": status,
                 **_metrics(values, codes),
             }
@@ -191,7 +222,10 @@ class Compactions:
                 self._note(code, session, anchor)
             self.rows.append(row)
             if record.summaries and stamp:
-                samples.append((stamp, anchor, obj(row["tuning"])))
+                copies: dict[Path, set[int]] = defaultdict(set)
+                for fact in record.summaries:
+                    copies[fact.path].add(fact.segment)
+                samples.append(_Sample(stamp, anchor, row, copies))
         if len(samples) > 1:
             self._intervals(session, group, samples, gaps=gaps, incomplete=incomplete)
 
@@ -199,14 +233,20 @@ class Compactions:
         self,
         session: str,
         group: Group,
-        samples: list[tuple[datetime, Fact, Object]],
+        samples: list[_Sample],
         *,
         gaps: bool,
         incomplete: bool,
     ) -> None:
         calls = sorted(d.stamp for d in group.details)
-        samples.sort(key=lambda item: item[0])
-        for (start, first, _), (stop, last, tuning) in pairwise(samples):
+        samples.sort(key=lambda sample: sample.stamp)
+        for previous, current in pairwise(samples):
+            start, stop = previous.stamp, current.stamp
+            first, last = previous.anchor, current.anchor
+            tuning = obj(current.row["tuning"])
+            preset = text(current.row["agent_preset"])
+            if preset and current.continues(previous):
+                self.preset_intervals.setdefault(preset, []).append(tuning)
             if gaps or start == stop or (first.path == last.path and first.line > last.line):
                 self._note("ambiguous_interval", session, last)
                 continue

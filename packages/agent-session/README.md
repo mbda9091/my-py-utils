@@ -138,6 +138,15 @@ partition `record_count`. An end alone contributes no summary metrics; a start
 alone creates no row. Normal completion does not prove that history was replaced.
 `models` groups by summary provider and model; `sessions` gives per-session counts.
 
+`results[].agent_preset` uses the selection at the summary (at the end only if
+there is no summary). Selections before the query window and in inherited
+history override the creation header. Missing or conflicting IDs group under
+`null`; a preset ID does not identify a particular configuration revision.
+`compactions.presets[]` reports counts, token distributions and `tuning.budgets`
+per preset. Its `tuning.intervals` includes only adjacent summaries in the same
+uninterrupted, known preset, even if a session later switches back. Session
+counts can overlap. Overall intervals and the DSH-wide cost ratio are unchanged.
+
 `shadowed_tokens` estimates history covered, not input size or net savings.
 In `request_usage`, **`effective_input_tokens = total_tokens - output_tokens`**
 includes cache reads and writes. For example, 43,947 total minus 3,159 output

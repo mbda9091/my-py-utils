@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from agent_session.models import Issue, ScanError
+from agent_session.history import PresetState
+from agent_session.models import Issue, ScanError, text
 from agent_session.scan.messages import events
 from agent_session.scan.service import open_session
 
@@ -54,9 +55,10 @@ class Stream:
         try:
             with open_session(self.session) as reader:
                 requests = self.tracker is not None or reader.source == "dsh"
-                for event in events(reader, usage=True, requests=requests):
+                preset = PresetState(text(self.session.header.data.get("agentPreset")))
+                for event in events(reader, usage=True, requests=requests, preset=preset):
                     if event.kind == "compaction":
-                        self.compactions.append(Fact.extract(event, reader.path))
+                        self.compactions.append(Fact.extract(event, reader.path, preset))
                         continue
                     if self.tracker:
                         self.tracker.observe(event)

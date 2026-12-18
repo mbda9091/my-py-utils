@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .models import Issue, natural, obj
+from .models import Issue, natural, obj, text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -57,7 +58,30 @@ def _after_seed_cut(reader: SessionReader, seq: int | None, cut: int, line: int)
     return seq > cut
 
 
-def live_records(reader: SessionReader, header: Header) -> Iterator[tuple[int, Object]]:
+@dataclass
+class PresetState:
+    """File-local selection history, including inherited and out-of-window records."""
+
+    current: str | None
+    segment: int = 0
+    line: int = 1
+
+    def observe(self, line: int, row: Object) -> None:
+        # A skipped malformed line could have changed the preset.
+        if line != self.line + 1:
+            self.current = None
+            self.segment += 1
+        self.line = line
+        if row.get("type") == "agent-preset/selected":
+            selected = text(obj(row.get("data")).get("agentPreset"))
+            if selected != self.current:
+                self.segment += 1
+                self.current = selected
+
+
+def live_records(
+    reader: SessionReader, header: Header, *, preset: PresetState | None = None
+) -> Iterator[tuple[int, Object]]:
     if not _supported_history(reader, header):
         return
     cut = _seed_cut(reader, header) if header.source == "dsh" else -1
@@ -65,6 +89,8 @@ def live_records(reader: SessionReader, header: Header) -> Iterator[tuple[int, O
         return
     for line, row in reader.records():
         if header.source == "dsh":
+            if preset is not None:
+                preset.observe(line, row)
             if not _after_seed_cut(reader, natural(row.get("seq")), cut, line):
                 continue
         elif obj(row.get("metadata")).get("retained_source") or row.get("replayed") is True:

@@ -52,6 +52,98 @@ def _call(seq: int, total: int) -> Object:
     return row
 
 
+def _select(seq: int, preset: Json) -> Object:
+    return {**_event(seq, ""), "type": "agent-preset/selected", "data": {"agentPreset": preset}}
+
+
+def test_preset_history_and_end_anchor(tmp_path: Path, run: Run) -> None:
+    rows = [
+        _select(1, "inherited"),
+        _event(2, "seed"),
+        _event(3, "a"),
+        _select(4, "standard"),
+        _event(5, "a", "end"),
+        _event(6, "b", "end"),
+        _select(7, preset=False),
+        _event(8, "c"),
+        _select(9, "gpt"),
+        _event(10, "c", "end"),
+    ]
+    write_session(
+        tmp_path,
+        "dsh",
+        compressed=True,
+        rows=rows,
+        header_values={"agentPreset": "original", "seedLength": 3},
+    )
+    stats = run("--since", "2026-11-19T08:00:03Z")["compactions"]
+    assert [x["agent_preset"] for x in stats["results"]] == ["inherited", "standard", None]
+    assert [x["agent_preset"] for x in stats["presets"]] == ["inherited", "standard", None]
+    assert stats["presets"][1]["summary_count"] == 0
+    assert stats["presets"][1]["tuning"]["budgets"] == []
+    write_session(tmp_path, "dsh", compressed=True, rows=[_select(1, "gpt")])
+    assert run("--since", STAMP)["compactions"]["presets"] == []
+
+
+def test_preset_intervals_do_not_bridge_switches(tmp_path: Path, run: Run) -> None:
+    rows = [
+        _event(1, "a", provider="p", model="m", maxTokens=100),
+        _call(2, 5),
+        _event(3, "b", provider="p", model="m", maxTokens=100),
+        _select(4, "B"),
+        _event(5, "c", provider="p", model="m", maxTokens=200),
+        _select(6, "A"),
+        _event(7, "d"),
+        _select(8, "B"),
+        _select(9, "A"),
+        _event(10, "e"),
+        _select(11, None),
+        _event(12, "f"),
+        _event(13, "g"),
+    ]
+    write_session(tmp_path, "dsh", header_values={"agentPreset": "A"}, rows=rows)
+    stats = run()["compactions"]
+    a, b, unknown = stats["presets"]
+    assert [x["summary_count"] for x in stats["presets"]] == [4, 1, 2]
+    assert [g["summary_max_tokens"] for g in a["tuning"]["budgets"]] == [100, None]
+    assert [g["summary_max_tokens"] for g in b["tuning"]["budgets"]] == [200]
+    assert a["tuning"]["intervals"]["requests_between_compactions"]["known_sum"] == 1
+    assert a["tuning"]["intervals"]["interval_ms"]["known_count"] == 1
+    assert stats["tuning"]["intervals"]["interval_ms"]["known_count"] == len(stats["results"]) - 1
+    for group in (b, unknown):
+        duration = group["tuning"]["intervals"]["interval_ms"]
+        assert duration["known_count"] == duration["unknown_count"] == 0
+    window = run("--since", "2026-11-19T08:00:05Z")["compactions"]
+    assert window["results"][0]["agent_preset"] == "B"
+    assert window["presets"][0]["tuning"]["intervals"]["interval_ms"]["known_count"] == 0
+
+
+def test_preset_conflict_and_read_gap(tmp_path: Path, run: Run) -> None:
+    rows = [_event(1, "a", usage={"totalTokens": 1}), _event(2, "b", "end")]
+    write_session(tmp_path, "dsh", version=3, header_values={"agentPreset": "A"}, rows=rows)
+    write_session(tmp_path, "dsh", header_values={"agentPreset": "B"}, rows=rows)
+    stats = run()["compactions"]
+    assert [x["agent_preset"] for x in stats["results"]] == [None, None]
+    assert {x["code"] for x in stats["diagnostics"]} == {"preset_conflict"}
+    assert stats["summary"]["request_usage"]["total_tokens"]["known_sum"] == 1
+    path = write_session(
+        tmp_path / "gap",
+        "dsh",
+        header_values={"id": "gap", "agentPreset": "A"},
+        rows=[_event(1, "x")],
+    )
+    with path.open("ab") as stream:
+        stream.write(b"broken\n")
+        for row in [_event(2, "y"), _select(3, "C"), _event(4, "z")]:
+            stream.write(json.dumps(row).encode() + b"\n")
+    gap = run(code=1)["compactions"]
+    assert [x["agent_preset"] for x in gap["results"] if x["session_id"] == "gap"] == [
+        "A",
+        None,
+        "C",
+    ]
+
+
 def test_generation_and_end_are_independent(tmp_path: Path, run: Run) -> None:
     failed = _event(4, "b", "end", error="private-sentinel")
     rows: list[Object] = [
